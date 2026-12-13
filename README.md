@@ -16,29 +16,32 @@ DashBear 科研内核的「文献台」能力域插件，**独立仓库、独立
 
 ## 1. 作为插件被内核加载（「添加路径」）
 
-内核的插件发现逻辑见 `shared/plugin-discovery.cjs`：
+内核的插件发现逻辑见宿主仓库的 `shared/plugin-discovery.cjs`（dashbear-research）：插件**不再来自固定的 `plugins/` 目录**，而是由内核配置里的 `plugins.paths` 显式声明。
 
-1. **扫描根目录**：`pluginsDir` 显式入参 > 环境变量 `DASHBEAR_PLUGINS_DIR` > `<projectRoot>/plugins`。
-2. 遍历扫描根目录下的**每个子目录**，只要子目录里存在 `dashbear-plugin.json` 就视为一个插件；没有清单的子目录被静默跳过。
-3. 动态 `import()` 清单里的 `entry`（相对插件根目录），要求导出 `createDashBearPlugin(options?)`；入口未编译或加载失败**只记录诊断，不阻塞内核启动与其它插件**。
+1. **只认显式路径**：内核配置 `config.json` → `plugins: { "enabled"?: string[], "paths"?: string[] }`；相对路径按**配置文件所在目录**解析为绝对路径，内核与桌面同一语义。
+2. **每条路径的语义**：该路径自身含 `dashbear-plugin.json` → 视为一个插件；否则扫描它的**一级子目录**，每个含清单的子目录算一个插件。
+3. **动态 `import()` 清单里的 `entry`**（相对插件根目录），要求导出 `createDashBearPlugin(options?)`；路径不存在、清单非法、入口未编译或 id 重复**只记录诊断，不阻塞内核启动与其它插件**。
+4. **未配置任何路径** → 主干零插件，只暴露 34 个核心 `research_*` 工具。
 
-因为内核扫描的是「扫描根目录下的**子目录**」，而本仓库的**仓库根目录就是插件根目录**，所以有两种添加方式：
+因为本仓库的**仓库根目录就是插件根目录**（根目录直接放 `dashbear-plugin.json`），添加方式就是把这个绝对路径交给内核：
 
-### 方式 A：放进内核的默认插件目录（推荐，零拷贝）
+### 方式 A：在管理台设置页的「插件发现路径」卡片里添加（推荐）
 
-在 `<projectRoot>/plugins/` 下建一个指向本仓库的目录联接（junction）：
+添加本仓库的绝对路径，桌面侧会立即重扫并刷新插件清单。
 
-```powershell
-New-Item -ItemType Junction -Path <projectRoot>\plugins\literature -Target <本仓库绝对路径>
+### 方式 B：直接改内核配置
+
+```json
+{
+  "plugins": {
+    "paths": ["D:/workspace/AI-Research/dashbear-plugin-literature"]
+  }
+}
 ```
 
-### 方式 B：用环境变量追加扫描目录
+写入配置后**桌面侧立即重扫**；内核的 MCP 工具面只在进程启动时装配一次，因此**需要重启内核**，新插件才会出现在工具列表里。
 
-`DASHBEAR_PLUGINS_DIR` 支持用 `path.delimiter`（Windows 为 `;`，POSIX 为 `:`）分隔多个目录。同样因为扫描的是子目录，需要把**本仓库所在的父目录**加进去：
-
-```powershell
-$env:DASHBEAR_PLUGINS_DIR = "D:\workspace\AI-Research"
-```
+> 旧的 `<projectRoot>/plugins` 默认目录与环境变量 `DASHBEAR_PLUGINS_DIR` 已不再支持，请改用 `plugins.paths`。
 
 ### 加载后内核会做什么
 
