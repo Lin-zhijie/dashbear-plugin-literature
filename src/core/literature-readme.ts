@@ -1,0 +1,155 @@
+import type { LiteratureCorpusEntry, LiteratureCorpusScan } from "../domain/literature-corpus.js";
+
+const CATEGORY_LABELS: Record<string, string> = {
+  foundational: "奠基",
+  survey: "综述",
+  mainstream: "主流",
+  frontier: "前沿",
+  baseline: "基线",
+  counter: "反证",
+  background: "背景",
+};
+
+function escapeCell(value: unknown): string {
+  return String(value ?? "")
+    .replace(/\r?\n+/g, " ")
+    .replace(/\|/g, "\\|")
+    .trim();
+}
+
+function relativePaperLink(entry: LiteratureCorpusEntry): string {
+  const dir = String(entry.directory ?? "").replaceAll("\\", "/").replace(/^literature\//i, "");
+  return dir.endsWith("/") ? dir : `${dir}/`;
+}
+
+function formatMaterials(entry: LiteratureCorpusEntry): string {
+  const tags: string[] = [];
+  if (entry.files?.pdf) tags.push("PDF");
+  else tags.push("无正文");
+  if (entry.files?.aiReport) tags.push("AI报告");
+  if (entry.files?.humanReport) tags.push("人类笔记");
+  return tags.join(" · ");
+}
+
+function formatDate(input?: string): string {
+  if (typeof input === "string" && /^\d{4}-\d{2}-\d{2}$/.test(input)) return input;
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, "0");
+  const d = String(now.getDate()).padStart(2, "0");
+  return `${y}-${m}-${d}`;
+}
+
+export function buildLiteratureSnapshotSection(scan: Partial<LiteratureCorpusScan> | undefined, dateStr?: string): string {
+  const counts = scan?.counts ?? { entries: 0, withPdf: 0, withAiReport: 0, withHumanReport: 0, withoutRecord: 0 };
+  const entries = Array.isArray(scan?.entries) ? scan.entries : [];
+  const rounds = Array.isArray(scan?.rounds) ? scan.rounds : [];
+  const today = formatDate(dateStr);
+  const roundSummary = rounds.length > 0
+    ? ` · 轮次分布：${rounds.map(r => `R${r.round}(${r.entries})`).join(" / ")}`
+    : "";
+  const lines = [
+    `## 索引快照（${today}）`,
+    "",
+    `当前共 ${counts.entries ?? entries.length} 篇 · 有正文 ${counts.withPdf ?? 0} · AI 报告 ${counts.withAiReport ?? 0} · 人类笔记 ${counts.withHumanReport ?? 0}${roundSummary}。下列快照仅作快速扫读便利，权威信息以 \`literature_corpus\` 扫描或目录内容为准。`,
+    "",
+  ];
+  if (entries.length === 0) {
+    lines.push("当前语料目录为空；在 `literature/papers/` 下新增论文目录后即可扫描呈现。");
+    return lines.join("\n");
+  }
+  lines.push("| 主题 | 轮次 | 类别 | 论文 | 场馆/年份 | 核心要点 | 材料 |");
+  lines.push("|---|---|---|---|---|---|---|");
+  for (const entry of entries) {
+    const group = escapeCell(entry.group || "未分组");
+    const roundNum = entry.provenance?.surveyRound;
+    const roundCell = typeof roundNum === "number" && Number.isInteger(roundNum) && roundNum > 0 ? `R${roundNum}` : "—";
+    const category = escapeCell((entry.category && CATEGORY_LABELS[entry.category]) || "未分类");
+    const title = escapeCell(entry.name || entry.key);
+    const link = relativePaperLink(entry);
+    const titleCell = link ? `[${title}](${link})` : title;
+    const venueYear = escapeCell([entry.keyInfo?.venue, entry.keyInfo?.year].filter(Boolean).join(" ") || "—");
+    const summary = escapeCell(entry.summary || "尚无简介");
+    const materials = escapeCell(formatMaterials(entry));
+    lines.push(`| ${group} | ${roundCell} | ${category} | ${titleCell} | ${venueYear} | ${summary} | ${materials} |`);
+  }
+  return lines.join("\n");
+}
+
+function defaultLiteratureReadmeTemplate(snapshotSection: string): string {
+  return [
+    "# 文献库（literature）",
+    "",
+    "本目录保存工作区内的论文正文、规范记录、精读报告与领域简报。成员资格只看磁盘位置，随时可按扫描重建索引。",
+    "",
+    "## 结构",
+    "",
+    "```text",
+    "literature/",
+    "├── README.md                本索引与约定（可随时按扫描重建）",
+    "├── papers/                  论文与阅读产物；可按需建主题分组",
+    "│   └── <group>/<key>/       一篇论文一个目录（group 可省略，直接 papers/<key>/）",
+    "│       ├── paper.pdf        正文，排他写入、绝不覆盖",
+    "│       ├── record.json      名称、类别、关键信息、简介、轮次溯源与核验证据",
+    "│       ├── report-ai.md     AI 精读报告（因果解读 + 关键工作与对照基线提取 + 待查问题）",
+    "│       └── report-human.md  人类笔记 / 人工阅读报告（Agent 只读）",
+    "├── briefings/               领域简报与方法对比矩阵（可选）",
+    "├── exports/                 可选导出（BibTeX / RIS），随时可重建",
+    "└── qa-failed/               身份错配的落盘样本，只作证据，不计入语料",
+    "```",
+    "",
+    "## 约定",
+    "",
+    "- **成员资格只看位置**：`papers/` 下有没有这篇的目录；没有登记表，也没有\"待提升\"之类的状态。",
+    "- **key 稳定**：DOI 优先，其次 arXiv 基础 ID，再次 PMID，最后标题兜底；一经写入不改名，分组之间移动也不改。",
+    "- **内容与事实分离**：名称、类别、关键信息、简介来自 `record.json`；文件存在性、字节数、哈希、核验状态与缺失项由扫描推导。",
+    "- **地址必须自己给**：`literature_download` 的 `outputPath` 是必填项，按 `literature/papers/<group>/<key>/paper.pdf` 写。",
+    "- **类别只取一个主值**：foundational（奠基）、survey（综述）、mainstream（主流）、frontier（前沿）、baseline（基线）、counter（反证）、background（背景）。",
+    "- **阅读进度不存字段**：有没有 AI 报告、人工报告，看文件在不在。",
+    "- **正文不进 git**：`papers/**/*.pdf` 与 `qa-failed/` 建议纳入 `.gitignore`；记录、报告与领域简报可进版本库。",
+    "",
+    snapshotSection,
+    "",
+    "## 一级资产",
+    "",
+    "| 资产 | 用途 |",
+    "|---|---|",
+    "| [papers/](papers/) | 每篇论文一个目录：正文、record.json、AI 报告与人工报告 |",
+    "| [briefings/](briefings/) | 领域简报与方法对比矩阵 |",
+    "| [exports/](exports/) | 可选引用导出，随时重建 |",
+    "| [qa-failed/](qa-failed/) | 身份错配样本，不计入语料 |",
+    "",
+  ].join("\n");
+}
+
+export function syncLiteratureReadmeContent(
+  existingContent: string | undefined,
+  scan: Partial<LiteratureCorpusScan> | undefined,
+  dateStr?: string,
+): string {
+  const snapshotSection = buildLiteratureSnapshotSection(scan, dateStr);
+  const raw = typeof existingContent === "string" ? existingContent.replace(/\r\n/g, "\n") : "";
+  if (!raw.trim()) {
+    return defaultLiteratureReadmeTemplate(snapshotSection);
+  }
+  const snapshotHeadingRe = /^##\s+索引快照[^\n]*$/m;
+  const match = snapshotHeadingRe.exec(raw);
+  if (match) {
+    const before = raw.slice(0, match.index).replace(/\s+$/, "");
+    const afterStart = match.index + match[0].length;
+    const rest = raw.slice(afterStart);
+    const nextHeadingMatch = /\n(?=##\s+)/.exec(rest);
+    const after = nextHeadingMatch ? rest.slice(nextHeadingMatch.index + 1) : "";
+    return after
+      ? `${before}\n\n${snapshotSection}\n\n${after.replace(/^\n+/, "")}`
+      : `${before}\n\n${snapshotSection}\n`;
+  }
+  const assetsHeadingRe = /^##\s+一级资产\s*$/m;
+  const assetsMatch = assetsHeadingRe.exec(raw);
+  if (assetsMatch) {
+    const before = raw.slice(0, assetsMatch.index).replace(/\s+$/, "");
+    const after = raw.slice(assetsMatch.index);
+    return `${before}\n\n${snapshotSection}\n\n${after}`;
+  }
+  return `${raw.replace(/\s+$/, "")}\n\n${snapshotSection}\n`;
+}

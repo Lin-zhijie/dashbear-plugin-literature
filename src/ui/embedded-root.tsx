@@ -1,0 +1,162 @@
+/**
+ * 嵌入模式根组件：被大核宿主以 <iframe> 承载时渲染。
+ *
+ * 职责：建立 PostMessageHostBridge、跟随宿主主题/刷新/作用域/导航同步，
+ * 并把插件内的导航动作上抛给宿主统一历史栈。
+ */
+
+import React, { useCallback, useEffect, useMemo, useState } from "react";
+import {
+  PostMessageHostBridge,
+  readEmbeddedInstanceId,
+  type EmbeddedBridgeInit,
+} from "./embedded-bridge.js";
+import { LiteratureWorkspace, type LiteratureNavLocation, type LiteratureNavRequest, type LiteratureViewTab } from "./LiteratureWorkspace.js";
+
+function readQueryFlag(name: string): string | null {
+  const value = new URLSearchParams(window.location.search).get(name);
+  return value && value.length > 0 ? value : null;
+}
+
+function applyTheme(theme: string, accent: string): void {
+  const root = document.documentElement;
+  if (theme === "light" || theme === "dark") root.dataset.theme = theme;
+  else delete root.dataset.theme;
+  if (accent) root.dataset.accent = accent;
+  else delete root.dataset.accent;
+}
+
+export const LiteratureEmbeddedRoot: React.FC = () => {
+  const instanceId = useMemo(() => readEmbeddedInstanceId(), []);
+  const bridge = useMemo(
+    () =>
+      new PostMessageHostBridge({
+        instanceId,
+        theme: (readQueryFlag("theme") === "dark" ? "dark" : "light") as "light" | "dark",
+        accent: readQueryFlag("accent") ?? "graphite",
+      }),
+    [instanceId],
+  );
+
+  const [init, setInit] = useState<EmbeddedBridgeInit | null>(null);
+  const [refreshToken, setRefreshToken] = useState(0);
+  const [navRequest, setNavRequest] = useState<LiteratureNavRequest | null>(null);
+
+  useEffect(() => {
+    const offInit = bridge.onInit(next => {
+      setInit(next);
+      applyTheme(next.theme, next.accent);
+      setRefreshToken(next.refreshToken);
+    });
+
+    const offTheme = bridge.on("theme", payload => {
+      applyTheme(payload.theme, payload.accent);
+    });
+
+    const offRefresh = bridge.on("refresh", payload => {
+      setRefreshToken(payload.refreshToken);
+    });
+
+    const offScope = bridge.on("scope", payload => {
+      setInit(prev => (prev ? { ...prev, scope: payload.scope, title: payload.title || prev.title } : prev));
+    });
+
+    const offNavApply = bridge.on("nav-apply", payload => {
+      const state = payload.state ?? {};
+      setNavRequest({
+        seq: payload.seq,
+        ...(typeof state.view === "string" ? { view: state.view as LiteratureViewTab } : {}),
+        ...(state.selectedKey === null || typeof state.selectedKey === "string"
+          ? { selectedKey: state.selectedKey as string | null }
+          : {}),
+        ...(state.selectedBriefingSlug === null || typeof state.selectedBriefingSlug === "string"
+          ? { selectedBriefingSlug: state.selectedBriefingSlug as string | null }
+          : {}),
+      });
+    });
+
+    return () => {
+      offInit();
+      offTheme();
+      offRefresh();
+      offScope();
+      offNavApply();
+      bridge.dispose();
+    };
+  }, [bridge]);
+
+  // 鼠标侧键：iframe 内 preventDefault 后上抛给宿主统一历史栈。
+  useEffect(() => {
+    const onMouseDown = (event: MouseEvent) => {
+      if (event.button === 3 || event.button === 4) event.preventDefault();
+    };
+    const onMouseUp = (event: MouseEvent) => {
+      if (event.button !== 3 && event.button !== 4) return;
+      event.preventDefault();
+      bridge.emit("history-trigger", {
+        direction: event.button === 3 ? "back" : "forward",
+        source: "dom-mouse",
+      });
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.altKey && event.key === "ArrowLeft") {
+        event.preventDefault();
+        bridge.emit("history-trigger", { direction: "back", source: "dom-keyboard" });
+        return;
+      }
+      if (event.altKey && event.key === "ArrowRight") {
+        event.preventDefault();
+        bridge.emit("history-trigger", { direction: "forward", source: "dom-keyboard" });
+        return;
+      }
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") {
+        event.preventDefault();
+        bridge.emit("shortcut", { key: "topic-switcher" });
+      }
+    };
+    window.addEventListener("mousedown", onMouseDown, true);
+    window.addEventListener("mouseup", onMouseUp, true);
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => {
+      window.removeEventListener("mousedown", onMouseDown, true);
+      window.removeEventListener("mouseup", onMouseUp, true);
+      window.removeEventListener("keydown", onKeyDown, true);
+    };
+  }, [bridge]);
+
+  const handleNavigate = useCallback(
+    (location: LiteratureNavLocation, mode: "push" | "replace") => {
+      bridge.emit("nav-push", {
+        state: {
+          view: location.view,
+          selectedKey: location.selectedKey,
+          selectedBriefingSlug: location.selectedBriefingSlug,
+        },
+        mode,
+      });
+    },
+    [bridge],
+  );
+
+  if (!init) {
+    return (
+      <div className="literature-embedded-waiting">
+        <span>正在连接宿主…</span>
+      </div>
+    );
+  }
+
+  return (
+    <div className="literature-embedded-root">
+      <LiteratureWorkspace
+        bridge={bridge}
+        navigationRequest={navRequest}
+        onNavigate={handleNavigate}
+        refreshToken={refreshToken}
+        title={init.title || "文献台"}
+      />
+    </div>
+  );
+};
+
+export default LiteratureEmbeddedRoot;

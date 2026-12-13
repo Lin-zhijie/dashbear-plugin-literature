@@ -1,0 +1,15 @@
+# 依赖与构建产物
+node_modules/
+dist/
+dist-ui/
+
+# 内核运行时目录（本仓库自带的运行数据，不入库）
+runs/
+literature/
+.dashbear/
+
+# 日志
+*.log
+
+# 内核托管文件的本地备份
+AGENTS.md.dashbear-backup

@@ -1,0 +1,43 @@
+{
+  "name": "dashbear-plugin-literature",
+  "version": "0.2.0",
+  "private": true,
+  "type": "module",
+  "description": "DashBear 文献台插件独立小核：学术文献多源检索、引文扩展、全文下载核验、AI 精读落盘与领域简报。物理自包含，可整体剪切到任意目录独立运行。",
+  "bin": {
+    "dashbear-plugin-literature": "./dist/standalone/cli.js"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./ui": {
+      "types": "./src/ui/index.ts",
+      "default": "./src/ui/index.ts"
+    }
+  },
+  "scripts": {
+    "build:server": "tsc -p tsconfig.json && node scripts/copy-assets.mjs",
+    "build:ui": "vite build -c vite.config.ts",
+    "build": "npm run build:server && npm run build:ui",
+    "start": "node dist/standalone/cli.js",
+    "dev": "tsx src/standalone/cli.ts"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/node": "2.1.2",
+    "@modelcontextprotocol/server": "2.4.0",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "26.6.11",
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.0.0",
+    "@vitejs/plugin-react": "^4.3.4",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0",
+    "tsx": "4.23.15",
+    "typescript": "7.0.2",
+    "vite": "^6.2.0"
+  }
+}

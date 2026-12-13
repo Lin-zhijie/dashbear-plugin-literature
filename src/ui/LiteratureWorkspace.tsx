@@ -1,0 +1,1217 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { PluginHostBridge } from "../types/plugin-contract.js";
+import type { LiteratureBriefingEntry, LiteratureBriefingsScan } from "../core/literature-briefings.js";
+import type { LiteratureCorpusEntry, LiteratureCorpusScan } from "../domain/literature-corpus.js";
+import { renderMarkdownHtml } from "./markdown.js";
+import "./literature.css";
+
+export type LiteratureViewTab = "catalog" | "browse" | "briefings";
+export type LiteratureGroupBy = "category" | "group" | "year" | "round";
+export type LiteratureDocTab = "pdf" | "ai" | "human" | "record";
+
+export interface LiteratureViewState {
+  view: LiteratureViewTab;
+  search: string;
+  groupFilter: string;
+  categoryFilter: string;
+  roundFilter: string;
+  artifactFilter: string;
+  sortBy: string;
+  groupBy: LiteratureGroupBy;
+  selectedKey: string | null;
+  docTab: LiteratureDocTab;
+  splitPdf: boolean;
+  sidebarCollapsed: boolean;
+  selectedBriefingSlug: string | null;
+  drafts: Record<string, string>;
+}
+
+export const DEFAULT_LITERATURE_STATE: LiteratureViewState = {
+  view: "catalog",
+  search: "",
+  groupFilter: "",
+  categoryFilter: "",
+  roundFilter: "",
+  artifactFilter: "",
+  sortBy: "category",
+  groupBy: "category",
+  selectedKey: null,
+  docTab: "ai",
+  splitPdf: false,
+  sidebarCollapsed: false,
+  selectedBriefingSlug: null,
+  drafts: {},
+};
+
+const CATEGORY_ORDER = [
+  "foundational",
+  "survey",
+  "mainstream",
+  "frontier",
+  "baseline",
+  "counter",
+  "background",
+] as const;
+
+const CATEGORY_LABELS: Record<string, string> = {
+  foundational: "奠基",
+  survey: "综述",
+  mainstream: "主流",
+  frontier: "前沿",
+  baseline: "基线",
+  counter: "反证",
+  background: "背景",
+};
+
+const CATEGORY_TONE: Record<string, string> = {
+  foundational: "purple",
+  survey: "blue",
+  mainstream: "",
+  frontier: "green",
+  baseline: "amber",
+  counter: "red",
+  background: "",
+};
+
+const VIA_LABELS: Record<string, string> = {
+  keyword_search: "关键词检索",
+  citation_backward: "后向引文",
+  citation_forward: "前向施引",
+  co_citation: "共引扩展",
+  reading_extraction: "精读提取",
+  manual: "人工补充",
+};
+
+function formatBytes(bytes: number | null): string {
+  if (bytes === null) return "—";
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+}
+
+function externalPaperUrl(entry: LiteratureCorpusEntry): string | null {
+  if (entry.keyInfo.url && /^https?:\/\//i.test(entry.keyInfo.url)) return entry.keyInfo.url;
+  if (entry.keyInfo.doi) return `https://doi.org/${encodeURIComponent(entry.keyInfo.doi)}`;
+  if (entry.keyInfo.arxivId) return `https://arxiv.org/abs/${encodeURIComponent(entry.keyInfo.arxivId)}`;
+  return null;
+}
+
+export interface LiteratureNavLocation {
+  view: LiteratureViewTab;
+  selectedKey: string | null;
+  selectedBriefingSlug: string | null;
+}
+
+export interface LiteratureNavRequest {
+  seq: number;
+  view?: LiteratureViewTab;
+  selectedKey?: string | null;
+  selectedBriefingSlug?: string | null;
+}
+
+export interface LiteratureWorkspaceProps {
+  bridge: PluginHostBridge;
+  initialState?: Partial<LiteratureViewState>;
+  onStateChange?: (state: LiteratureViewState) => void;
+  navigationRequest?: LiteratureNavRequest | null;
+  onNavigate?: (location: LiteratureNavLocation, mode: "push" | "replace") => void;
+  refreshToken?: number;
+  title?: string;
+}
+
+export const LiteratureWorkspace: React.FC<LiteratureWorkspaceProps> = ({
+  bridge,
+  initialState,
+  onStateChange,
+  navigationRequest,
+  onNavigate,
+  refreshToken = 0,
+  title,
+}) => {
+  const [viewState, setViewState] = useState<LiteratureViewState>(() => ({
+    ...DEFAULT_LITERATURE_STATE,
+    ...initialState,
+  }));
+  const [scan, setScan] = useState<LiteratureCorpusScan | null>(null);
+  const [briefingsScan, setBriefingsScan] = useState<LiteratureBriefingsScan | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  // Active paper document content
+  const [docContent, setDocContent] = useState<string>("");
+  const [docLoading, setDocLoading] = useState(false);
+  const [docEditMode, setDocEditMode] = useState(false);
+  const [docSaving, setDocSaving] = useState(false);
+  const [recordData, setRecordData] = useState<{ exists: boolean; raw: string; record: Record<string, unknown> | null } | null>(null);
+
+  // Active briefing document
+  const [briefingContent, setBriefingContent] = useState("");
+  const [briefingEditMode, setBriefingEditMode] = useState(false);
+  const [newBriefingOpen, setNewBriefingOpen] = useState(false);
+  const [newBriefingSlug, setNewBriefingSlug] = useState("");
+  const [newBriefingTitle, setNewBriefingTitle] = useState("");
+
+  // Corpus README modal
+  const [readmeOpen, setReadmeOpen] = useState(false);
+  const [readmeContent, setReadmeContent] = useState("");
+  const [readmeSyncing, setReadmeSyncing] = useState(false);
+
+  // Excel / Windows-style resizable catalog table columns
+  const DEFAULT_COL_WIDTHS = { round: 72, category: 86, title: 460, venue: 185, materials: 195 };
+  const [colWidths, setColWidths] = useState<typeof DEFAULT_COL_WIDTHS>(() => {
+    try {
+      const saved = JSON.parse(window.localStorage.getItem("literature.colWidths.v1") || "null");
+      if (saved && typeof saved === "object") return { ...DEFAULT_COL_WIDTHS, ...saved };
+    } catch {
+      // ignore storage errors
+    }
+    return DEFAULT_COL_WIDTHS;
+  });
+
+  const startColumnResize = (colKey: keyof typeof DEFAULT_COL_WIDTHS, event: React.MouseEvent) => {
+    event.preventDefault();
+    event.stopPropagation();
+    const startX = event.clientX;
+    const startWidth = colWidths[colKey];
+    document.body.style.cursor = "col-resize";
+    document.body.style.userSelect = "none";
+
+    const onMove = (e: MouseEvent) => {
+      const nextWidth = Math.max(54, Math.min(960, startWidth + (e.clientX - startX)));
+      setColWidths(prev => {
+        const next = { ...prev, [colKey]: nextWidth };
+        try {
+          window.localStorage.setItem("literature.colWidths.v1", JSON.stringify(next));
+        } catch {
+          // ignore
+        }
+        return next;
+      });
+    };
+    const onUp = () => {
+      document.body.style.cursor = "";
+      document.body.style.userSelect = "";
+      window.removeEventListener("mousemove", onMove);
+      window.removeEventListener("mouseup", onUp);
+    };
+    window.addEventListener("mousemove", onMove);
+    window.addEventListener("mouseup", onUp);
+  };
+
+  const resetColumnWidth = (colKey: keyof typeof DEFAULT_COL_WIDTHS) => {
+    setColWidths(prev => {
+      const next = { ...prev, [colKey]: DEFAULT_COL_WIDTHS[colKey] };
+      try {
+        window.localStorage.setItem("literature.colWidths.v1", JSON.stringify(next));
+      } catch {
+        // ignore
+      }
+      return next;
+    });
+  };
+
+  const searchInputRef = useRef<HTMLInputElement>(null);
+
+  const lastNavSeqRef = useRef<number>(0);
+  const viewStateRef = useRef<LiteratureViewState>(viewState);
+  viewStateRef.current = viewState;
+
+  const updateState = useCallback((patch: Partial<LiteratureViewState> | ((prev: LiteratureViewState) => LiteratureViewState)) => {
+    setViewState(prev => {
+      const next = typeof patch === "function" ? patch(prev) : { ...prev, ...patch };
+      viewStateRef.current = next;
+      onStateChange?.(next);
+      return next;
+    });
+  }, [onStateChange]);
+
+  const navigateState = useCallback((patch: Partial<LiteratureViewState>) => {
+    const next = { ...viewStateRef.current, ...patch };
+    viewStateRef.current = next;
+    setViewState(next);
+    onStateChange?.(next);
+    onNavigate?.(
+      {
+        view: next.view,
+        selectedKey: next.selectedKey,
+        selectedBriefingSlug: next.selectedBriefingSlug,
+      },
+      "push",
+    );
+  }, [onStateChange, onNavigate]);
+
+  useEffect(() => {
+    if (!navigationRequest || navigationRequest.seq === lastNavSeqRef.current) return;
+    lastNavSeqRef.current = navigationRequest.seq;
+    const prev = viewStateRef.current;
+    const next: LiteratureViewState = {
+      ...prev,
+      ...(navigationRequest.view !== undefined ? { view: navigationRequest.view } : {}),
+      ...(navigationRequest.selectedKey !== undefined ? { selectedKey: navigationRequest.selectedKey } : {}),
+      ...(navigationRequest.selectedBriefingSlug !== undefined
+        ? { selectedBriefingSlug: navigationRequest.selectedBriefingSlug }
+        : {}),
+    };
+    viewStateRef.current = next;
+    setViewState(next);
+    onStateChange?.(next);
+  }, [navigationRequest, onStateChange]);
+
+  const loadAll = useCallback(async (silent = false) => {
+    if (!silent) setLoading(true);
+    setError(null);
+    try {
+      const [corpusRes, briefRes] = await Promise.all([
+        bridge.invoke<LiteratureCorpusScan>("corpus.scan"),
+        bridge.invoke<LiteratureBriefingsScan>("briefings.list"),
+      ]);
+      setScan(corpusRes);
+      setBriefingsScan(briefRes);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      if (!silent) setLoading(false);
+    }
+  }, [bridge]);
+
+  useEffect(() => {
+    void loadAll(false);
+  }, [bridge.scope.scopeId, bridge.scope.workspaceRoot, loadAll]);
+
+  useEffect(() => {
+    if (refreshToken > 0) void loadAll(true);
+  }, [refreshToken, loadAll]);
+
+  // Keyboard shortcut `/` to focus search
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (e.key === "/" && tag !== "INPUT" && tag !== "TEXTAREA" && tag !== "SELECT") {
+        e.preventDefault();
+        searchInputRef.current?.focus();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+
+  const entries = scan?.entries ?? [];
+
+  const filteredEntries = useMemo(() => {
+    const q = viewState.search.trim().toLowerCase();
+    const list = entries.filter(entry => {
+      if (viewState.groupFilter && (entry.group ?? "") !== viewState.groupFilter) return false;
+      if (viewState.categoryFilter && (entry.category ?? "") !== viewState.categoryFilter) return false;
+      if (viewState.roundFilter && String(entry.provenance.surveyRound ?? "") !== viewState.roundFilter) return false;
+      if (viewState.artifactFilter === "pdf" && !entry.files.pdf) return false;
+      if (viewState.artifactFilter === "noPdf" && entry.files.pdf) return false;
+      if (viewState.artifactFilter === "ai" && !entry.files.aiReport) return false;
+      if (viewState.artifactFilter === "human" && !entry.files.humanReport) return false;
+      if (viewState.artifactFilter === "issues" && entry.facts.missing.length === 0 && entry.files.record) return false;
+      if (q) {
+        const hay = [
+          entry.key,
+          entry.name ?? "",
+          entry.summary ?? "",
+          entry.group ?? "",
+          entry.keyInfo.venue ?? "",
+          String(entry.keyInfo.year ?? ""),
+          entry.keyInfo.doi ?? "",
+          entry.keyInfo.arxivId ?? "",
+          entry.keyInfo.authors.join(" "),
+          entry.keyInfo.keywords.join(" "),
+        ].join(" ").toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+
+    const sorted = [...list];
+    sorted.sort((a, b) => {
+      switch (viewState.sortBy) {
+        case "roundDesc":
+          return (b.provenance.surveyRound ?? 0) - (a.provenance.surveyRound ?? 0) || (b.keyInfo.year ?? 0) - (a.keyInfo.year ?? 0);
+        case "roundAsc":
+          return (a.provenance.surveyRound ?? 999) - (b.provenance.surveyRound ?? 999) || (b.keyInfo.year ?? 0) - (a.keyInfo.year ?? 0);
+        case "yearDesc":
+          return (b.keyInfo.year ?? 0) - (a.keyInfo.year ?? 0);
+        case "yearAsc":
+          return (a.keyInfo.year ?? 9999) - (b.keyInfo.year ?? 9999);
+        case "group":
+          return (a.group ?? "zzz").localeCompare(b.group ?? "zzz") || a.key.localeCompare(b.key);
+        case "title":
+          return (a.name ?? a.key).localeCompare(b.name ?? b.key);
+        default: {
+          const ai = a.category ? CATEGORY_ORDER.indexOf(a.category) : 99;
+          const bi = b.category ? CATEGORY_ORDER.indexOf(b.category) : 99;
+          if (ai !== bi) return ai - bi;
+          return (b.keyInfo.year ?? 0) - (a.keyInfo.year ?? 0);
+        }
+      }
+    });
+    return sorted;
+  }, [entries, viewState]);
+
+  const selectedEntry = useMemo(
+    () => entries.find(e => e.key === viewState.selectedKey) ?? filteredEntries[0] ?? null,
+    [entries, filteredEntries, viewState.selectedKey],
+  );
+
+  const groupedEntries = useMemo(() => {
+    const map = new Map<string, LiteratureCorpusEntry[]>();
+    for (const entry of filteredEntries) {
+      let label: string;
+      if (viewState.groupBy === "group") label = entry.group || "未分组";
+      else if (viewState.groupBy === "year") label = entry.keyInfo.year ? String(entry.keyInfo.year) : "未知年份";
+      else if (viewState.groupBy === "round") label = entry.provenance.surveyRound ? `第 ${entry.provenance.surveyRound} 轮` : "未标注轮次";
+      else label = entry.category ? (CATEGORY_LABELS[entry.category] ?? entry.category) : "未分类";
+      const bucket = map.get(label) ?? [];
+      bucket.push(entry);
+      map.set(label, bucket);
+    }
+    return [...map.entries()];
+  }, [filteredEntries, viewState.groupBy]);
+
+  // Load selected paper doc / record
+  const currentDocRelPath = useMemo(() => {
+    if (!selectedEntry) return null;
+    if (viewState.docTab === "ai") return `${selectedEntry.directory}/report-ai.md`;
+    if (viewState.docTab === "human") return `${selectedEntry.directory}/report-human.md`;
+    return null;
+  }, [selectedEntry, viewState.docTab]);
+
+  useEffect(() => {
+    if (!selectedEntry) {
+      setDocContent("");
+      setRecordData(null);
+      return;
+    }
+    if (viewState.docTab === "record") {
+      setDocLoading(true);
+      bridge.invoke<{ exists: boolean; raw: string; record: Record<string, unknown> | null }>("record.read", {
+        directory: selectedEntry.directory,
+      })
+        .then(res => setRecordData(res))
+        .catch(() => setRecordData({ exists: false, raw: "", record: null }))
+        .finally(() => setDocLoading(false));
+      return;
+    }
+    if (!currentDocRelPath) return;
+    setDocLoading(true);
+    setDocEditMode(false);
+    bridge.fs.readText(currentDocRelPath)
+      .then(res => setDocContent(res.content))
+      .catch(() => setDocContent(""))
+      .finally(() => setDocLoading(false));
+  }, [bridge, selectedEntry, viewState.docTab, currentDocRelPath]);
+
+  const activeDraftKey = currentDocRelPath ?? "";
+  const activeDraftValue = activeDraftKey && activeDraftKey in viewState.drafts
+    ? viewState.drafts[activeDraftKey]!
+    : docContent;
+  const docIsDirty = docEditMode && activeDraftValue !== docContent;
+
+  const saveCurrentDoc = async () => {
+    if (!currentDocRelPath) return;
+    setDocSaving(true);
+    try {
+      await bridge.fs.writeText(currentDocRelPath, activeDraftValue);
+      setDocContent(activeDraftValue);
+      updateState(prev => {
+        const nextDrafts = { ...prev.drafts };
+        delete nextDrafts[currentDocRelPath];
+        return { ...prev, drafts: nextDrafts };
+      });
+      setDocEditMode(false);
+      bridge.ui.toast("已保存文档", "success");
+      void loadAll(true);
+    } catch (err) {
+      bridge.ui.toast(err instanceof Error ? err.message : "保存失败", "error");
+    } finally {
+      setDocSaving(false);
+    }
+  };
+
+  // Load selected briefing
+  const briefingEntries = briefingsScan?.entries ?? [];
+  const selectedBriefing: LiteratureBriefingEntry | null = useMemo(
+    () => briefingEntries.find(b => b.slug === viewState.selectedBriefingSlug) ?? briefingEntries[0] ?? null,
+    [briefingEntries, viewState.selectedBriefingSlug],
+  );
+
+  useEffect(() => {
+    if (viewState.view !== "briefings" || !selectedBriefing) {
+      setBriefingContent("");
+      return;
+    }
+    setBriefingEditMode(false);
+    bridge.fs.readText(selectedBriefing.relativePath)
+      .then(res => setBriefingContent(res.content))
+      .catch(() => setBriefingContent(""));
+  }, [bridge, viewState.view, selectedBriefing]);
+
+  const saveBriefing = async () => {
+    if (!selectedBriefing) return;
+    const draft = viewState.drafts[selectedBriefing.relativePath] ?? briefingContent;
+    try {
+      await bridge.fs.writeText(selectedBriefing.relativePath, draft);
+      setBriefingContent(draft);
+      updateState(prev => {
+        const nextDrafts = { ...prev.drafts };
+        delete nextDrafts[selectedBriefing.relativePath];
+        return { ...prev, drafts: nextDrafts };
+      });
+      setBriefingEditMode(false);
+      bridge.ui.toast("领域简报已保存", "success");
+      void loadAll(true);
+    } catch (err) {
+      bridge.ui.toast(err instanceof Error ? err.message : "保存失败", "error");
+    }
+  };
+
+  const createBriefing = async () => {
+    const slug = newBriefingSlug.trim().toLowerCase().replace(/[^a-z0-9-_]+/g, "-").replace(/^-+|-+$/g, "");
+    if (!slug) {
+      bridge.ui.toast("请输入有效的简报英文标识（slug）", "error");
+      return;
+    }
+    const heading = newBriefingTitle.trim() || slug;
+    const rel = `literature/briefings/${slug}.md`;
+    const template = `# ${heading}\n\n## 研究问题与范围\n\n## 主流技术路线对比\n\n| 路线 / 代表工作 | 核心机制 | 优势 | 局限 |\n|---|---|---|---|\n| — | — | — | — |\n\n## 关键趋势与研究空白\n\n## 参考文献索引\n`;
+    try {
+      await bridge.fs.writeText(rel, template);
+      setNewBriefingOpen(false);
+      setNewBriefingSlug("");
+      setNewBriefingTitle("");
+      await loadAll(true);
+      updateState({ selectedBriefingSlug: slug });
+      bridge.ui.toast(`已创建领域简报：${rel}`, "success");
+    } catch (err) {
+      bridge.ui.toast(err instanceof Error ? err.message : "创建失败", "error");
+    }
+  };
+
+  const openReadmeModal = async () => {
+    setReadmeOpen(true);
+    try {
+      const res = await bridge.invoke<{ exists: boolean; content: string }>("readme.read");
+      setReadmeContent(res.exists ? res.content : "尚未生成 `literature/README.md`，点击下方「按当前扫描刷新总表」即可生成。");
+    } catch (err) {
+      setReadmeContent(err instanceof Error ? err.message : "读取失败");
+    }
+  };
+
+  const syncReadme = async () => {
+    setReadmeSyncing(true);
+    try {
+      const res = await bridge.invoke<{ content: string; entries: number }>("readme.sync");
+      setReadmeContent(res.content);
+      bridge.ui.toast(`已按扫描同步 ${res.entries} 篇论文总览`, "success");
+    } catch (err) {
+      bridge.ui.toast(err instanceof Error ? err.message : "同步失败", "error");
+    } finally {
+      setReadmeSyncing(false);
+    }
+  };
+
+  const handleProseClick = (event: React.MouseEvent<HTMLElement>) => {
+    const target = (event.target as HTMLElement | null)?.closest("a");
+    if (!target) return;
+    const extUrl = target.getAttribute("data-ext-url");
+    if (extUrl) {
+      event.preventDefault();
+      void bridge.openExternalUrl(extUrl);
+    }
+  };
+
+  const categoryCounts = useMemo(() => {
+    const counts: Record<string, number> = {};
+    for (const entry of entries) {
+      const key = entry.category ?? "uncategorized";
+      counts[key] = (counts[key] ?? 0) + 1;
+    }
+    return counts;
+  }, [entries]);
+
+  const pdfAssetUrl = selectedEntry?.files.pdf
+    ? bridge.resolveAssetUrl(`${selectedEntry.directory}/paper.pdf`)
+    : null;
+
+  return (
+    <div className="literature-root" data-testid="literature-workspace">
+      <header className="literature-toolbar">
+        <div className="literature-toolbar-left">
+          <h1 className="literature-title">{title ?? (bridge.mode === "standalone" ? "DashBear 文献台插件" : "文献台")}</h1>
+          <div className="db-seg" role="tablist" aria-label="文献台视图">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={viewState.view === "catalog"}
+              className={`db-seg-btn ${viewState.view === "catalog" ? "active" : ""}`}
+              onClick={() => navigateState({ view: "catalog" })}
+            >
+              整体列表
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={viewState.view === "browse"}
+              className={`db-seg-btn ${viewState.view === "browse" ? "active" : ""}`}
+              onClick={() => navigateState({ view: "browse" })}
+            >
+              分门别类
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={viewState.view === "briefings"}
+              className={`db-seg-btn ${viewState.view === "briefings" ? "active" : ""}`}
+              onClick={() => navigateState({ view: "briefings" })}
+            >
+              领域简报 {briefingEntries.length > 0 ? `(${briefingEntries.length})` : ""}
+            </button>
+          </div>
+        </div>
+
+        <div className="literature-toolbar-actions">
+          {viewState.view === "briefings" && (
+            <button type="button" className="db-btn primary" onClick={() => setNewBriefingOpen(true)}>
+              新建简报
+            </button>
+          )}
+          <button type="button" className="db-btn" onClick={() => void openReadmeModal()}>
+            语料总览
+          </button>
+          <button type="button" className="db-btn" onClick={() => void loadAll(false)} disabled={loading}>
+            {loading ? "扫描中…" : "刷新"}
+          </button>
+        </div>
+      </header>
+
+      {viewState.view !== "briefings" && (
+        <div className="literature-filter-bar">
+          <div className="db-search-box">
+            <span aria-hidden>⌕</span>
+            <input
+              ref={searchInputRef}
+              value={viewState.search}
+              onChange={e => updateState({ search: e.target.value })}
+              placeholder="搜索标题、要点、作者、场馆、DOI 或 arXiv（按 / 聚焦）"
+              aria-label="搜索文献"
+            />
+          </div>
+
+          <select
+            className="db-select"
+            value={viewState.groupFilter}
+            onChange={e => updateState({ groupFilter: e.target.value })}
+            aria-label="按主题筛选"
+          >
+            <option value="">全部主题</option>
+            {(scan?.groups ?? []).map(g => (
+              <option key={g.name} value={g.name}>{g.name} ({g.entries})</option>
+            ))}
+          </select>
+
+          <select
+            className="db-select"
+            value={viewState.roundFilter}
+            onChange={e => updateState({ roundFilter: e.target.value })}
+            aria-label="按轮次筛选"
+          >
+            <option value="">全部轮次</option>
+            {(scan?.rounds ?? []).map(r => (
+              <option key={r.round} value={String(r.round)}>第 {r.round} 轮 ({r.entries})</option>
+            ))}
+          </select>
+
+          <select
+            className="db-select"
+            value={viewState.artifactFilter}
+            onChange={e => updateState({ artifactFilter: e.target.value })}
+            aria-label="按材料筛选"
+          >
+            <option value="">全部材料</option>
+            <option value="pdf">有 PDF 正文</option>
+            <option value="noPdf">缺 PDF 正文</option>
+            <option value="ai">有 AI 精读</option>
+            <option value="human">有人类笔记</option>
+            <option value="issues">缺材料 / 异常</option>
+          </select>
+
+          <select
+            className="db-select"
+            value={viewState.sortBy}
+            onChange={e => updateState({ sortBy: e.target.value })}
+            aria-label="排序方式"
+          >
+            <option value="category">按角色与年份</option>
+            <option value="roundDesc">按轮次（新优先）</option>
+            <option value="roundAsc">按轮次（首轮优先）</option>
+            <option value="yearDesc">按年份最新</option>
+            <option value="yearAsc">按年份最早</option>
+            <option value="group">按主题分组</option>
+            <option value="title">按标题 A–Z</option>
+          </select>
+
+          <span className="literature-summary-stat">
+            {scan
+              ? `共 ${filteredEntries.length}/${scan.counts.entries} 篇 · PDF ${scan.counts.withPdf} · AI精读 ${scan.counts.withAiReport} · 笔记 ${scan.counts.withHumanReport}`
+              : "正在读取…"}
+          </span>
+        </div>
+      )}
+
+      {error && (
+        <div className="literature-issues-strip">
+          <span className="db-dot err" />
+          <span>扫描失败：{error}</span>
+        </div>
+      )}
+
+      {scan && scan.issues.length > 0 && viewState.view !== "briefings" && (
+        <div className="literature-issues-strip">
+          <span className="db-dot warn" />
+          <span>
+            扫描发现 {scan.issues.length} 项磁盘事实异常：{scan.issues.slice(0, 3).map(item => `${item.key}(${item.kind})`).join("、")}
+          </span>
+        </div>
+      )}
+
+      {/* VIEW 1: CATALOG */}
+      {viewState.view === "catalog" && (
+        <div className="literature-catalog-wrap">
+          <div className="literature-cat-strip">
+            <button
+              type="button"
+              className={`literature-cat-chip ${viewState.categoryFilter === "" ? "active" : ""}`}
+              onClick={() => updateState({ categoryFilter: "" })}
+            >
+              全部 <span>{entries.length}</span>
+            </button>
+            {CATEGORY_ORDER.map(cat => (
+              <button
+                key={cat}
+                type="button"
+                className={`literature-cat-chip ${viewState.categoryFilter === cat ? "active" : ""}`}
+                onClick={() => updateState({ categoryFilter: viewState.categoryFilter === cat ? "" : cat })}
+              >
+                {CATEGORY_LABELS[cat]} <span>{categoryCounts[cat] ?? 0}</span>
+              </button>
+            ))}
+          </div>
+
+          <div className="literature-table-card">
+            {filteredEntries.length === 0 ? (
+              <div className="literature-empty">
+                <strong>{entries.length === 0 ? "当前工作区尚未收录论文" : "没有匹配的文献"}</strong>
+                <span>
+                  {entries.length === 0
+                    ? "将论文存入 literature/papers/[<group>/]<key>/ 或使用 AI 调用 literature_* 工具检索与下载后刷新。"
+                    : "调整上方搜索词或筛选条件后重试。"}
+                </span>
+              </div>
+            ) : (
+              <table className="literature-table" data-testid="literature-catalog-table">
+                <colgroup>
+                  <col style={{ width: colWidths.round }} />
+                  <col style={{ width: colWidths.category }} />
+                  <col style={{ width: colWidths.title }} />
+                  <col style={{ width: colWidths.venue }} />
+                  <col style={{ width: colWidths.materials }} />
+                </colgroup>
+                <thead>
+                  <tr>
+                    {([
+                      ["round", "轮次"],
+                      ["category", "角色"],
+                      ["title", "论文与核心要点"],
+                      ["venue", "场馆 / 年份"],
+                      ["materials", "材料现状"],
+                    ] as Array<[keyof typeof DEFAULT_COL_WIDTHS, string]>).map(([key, label]) => (
+                      <th key={key} className="literature-th-resizable">
+                        <span className="literature-th-label">{label}</span>
+                        <span
+                          className="literature-col-resizer"
+                          data-col-resizer={key}
+                          onMouseDown={e => startColumnResize(key, e)}
+                          onDoubleClick={() => resetColumnWidth(key)}
+                          title="拖拽调整列宽，双击重置"
+                        />
+                      </th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {filteredEntries.map(entry => (
+                    <tr
+                      key={entry.key}
+                      onClick={() => navigateState({
+                        selectedKey: entry.key,
+                        view: "browse",
+                        docTab: entry.files.aiReport ? "ai" : entry.files.pdf ? "pdf" : "record",
+                      })}
+                    >
+                      <td>
+                        {entry.provenance.surveyRound
+                          ? <span className="db-pill">R{entry.provenance.surveyRound}</span>
+                          : <span style={{ color: "var(--faint)" }}>—</span>}
+                      </td>
+                      <td>
+                        <span className={`db-pill ${entry.category ? (CATEGORY_TONE[entry.category] ?? "") : ""}`}>
+                          {entry.category ? (CATEGORY_LABELS[entry.category] ?? entry.category) : "未分类"}
+                        </span>
+                      </td>
+                      <td>
+                        <div className="literature-paper-title">{entry.name || entry.key}</div>
+                        <div className="literature-paper-summary">{entry.summary || "尚无简介"}</div>
+                      </td>
+                      <td>
+                        <div>{entry.keyInfo.venue || "—"}</div>
+                        <div style={{ fontSize: 11.5, color: "var(--muted)" }}>
+                          {entry.keyInfo.year ?? "—"} {entry.group ? `· ${entry.group}` : ""}
+                        </div>
+                      </td>
+                      <td>
+                        <div className="literature-materials">
+                          <span className={`db-pill ${entry.files.pdf ? "green" : ""}`}>
+                            {entry.files.pdf ? "PDF" : "缺 PDF"}
+                          </span>
+                          {entry.files.aiReport && <span className="db-pill blue">AI 精读</span>}
+                          {entry.files.humanReport && <span className="db-pill purple">人类笔记</span>}
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* VIEW 2: BROWSE & READ */}
+      {viewState.view === "browse" && (
+        <div className={`literature-browse-wrap ${viewState.sidebarCollapsed ? "collapsed" : ""}`}>
+          {!viewState.sidebarCollapsed && (
+            <aside className="literature-list-pane">
+              <div className="literature-list-head">
+                <div className="db-seg">
+                  {(["category", "group", "year", "round"] as LiteratureGroupBy[]).map(g => (
+                    <button
+                      key={g}
+                      type="button"
+                      className={`db-seg-btn ${viewState.groupBy === g ? "active" : ""}`}
+                      onClick={() => updateState({ groupBy: g })}
+                    >
+                      {g === "category" ? "角色" : g === "group" ? "主题" : g === "year" ? "年份" : "轮次"}
+                    </button>
+                  ))}
+                </div>
+                <button
+                  type="button"
+                  className="db-icon-btn"
+                  title="收起列表"
+                  onClick={() => updateState({ sidebarCollapsed: true })}
+                >
+                  «
+                </button>
+              </div>
+
+              <div className="literature-list-scroll">
+                {groupedEntries.length === 0 ? (
+                  <div className="literature-empty">
+                    <strong>暂无论文</strong>
+                    <span>清空筛选条件或添加论文目录。</span>
+                  </div>
+                ) : groupedEntries.map(([groupLabel, list]) => (
+                  <div key={groupLabel}>
+                    <div className="literature-group-label">
+                      <span>{groupLabel}</span>
+                      <span>{list.length}</span>
+                    </div>
+                    {list.map(entry => (
+                      <button
+                        key={entry.key}
+                        type="button"
+                        className={`literature-list-item ${selectedEntry?.key === entry.key ? "active" : ""}`}
+                        onClick={() => navigateState({ selectedKey: entry.key })}
+                      >
+                        <div className="literature-list-item-title">{entry.name || entry.key}</div>
+                        <div className="literature-list-item-meta">
+                          {entry.provenance.surveyRound && <span>R{entry.provenance.surveyRound}</span>}
+                          {entry.keyInfo.year && <span>{entry.keyInfo.year}</span>}
+                          {entry.keyInfo.venue && <span>{entry.keyInfo.venue}</span>}
+                          {entry.files.pdf && <span>· PDF</span>}
+                          {entry.files.aiReport && <span>· AI</span>}
+                          {entry.files.humanReport && <span>· 笔记</span>}
+                        </div>
+                      </button>
+                    ))}
+                  </div>
+                ))}
+              </div>
+            </aside>
+          )}
+
+          <section className="literature-reader-pane">
+            {!selectedEntry ? (
+              <div className="literature-empty">
+                <strong>选择一篇论文</strong>
+                <span>在左侧浏览论文，或切回「整体列表」先扫全貌。</span>
+              </div>
+            ) : (
+              <>
+                <div className="literature-reader-head">
+                  <div className="literature-reader-title-row">
+                    <div style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0 }}>
+                      {viewState.sidebarCollapsed && (
+                        <button
+                          type="button"
+                          className="db-icon-btn"
+                          title="展开列表"
+                          onClick={() => updateState({ sidebarCollapsed: false })}
+                        >
+                          »
+                        </button>
+                      )}
+                      <h2 className="literature-reader-title">{selectedEntry.name || selectedEntry.key}</h2>
+                    </div>
+                    <div style={{ display: "flex", gap: 6, flex: "none" }}>
+                      {externalPaperUrl(selectedEntry) && (
+                        <button
+                          type="button"
+                          className="db-btn sm"
+                          onClick={() => void bridge.openExternalUrl(externalPaperUrl(selectedEntry)!)}
+                        >
+                          原文链接 ↗
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        className="db-btn sm"
+                        onClick={() => void bridge.fs.openInOs(selectedEntry.directory)}
+                      >
+                        打开目录
+                      </button>
+                    </div>
+                  </div>
+                  <div className="literature-reader-meta">
+                    {selectedEntry.category && (
+                      <span className={`db-pill ${CATEGORY_TONE[selectedEntry.category] ?? ""}`}>
+                        {CATEGORY_LABELS[selectedEntry.category] ?? selectedEntry.category}
+                      </span>
+                    )}
+                    {selectedEntry.provenance.surveyRound && (
+                      <span className="db-pill">
+                        R{selectedEntry.provenance.surveyRound}
+                        {selectedEntry.provenance.discoveredVia ? ` · ${VIA_LABELS[selectedEntry.provenance.discoveredVia] ?? selectedEntry.provenance.discoveredVia}` : ""}
+                      </span>
+                    )}
+                    {selectedEntry.keyInfo.authors.length > 0 && (
+                      <span>{selectedEntry.keyInfo.authors.slice(0, 4).join(", ")}{selectedEntry.keyInfo.authors.length > 4 ? " 等" : ""}</span>
+                    )}
+                    {selectedEntry.keyInfo.venue && <span>· {selectedEntry.keyInfo.venue}</span>}
+                    {selectedEntry.keyInfo.year && <span>· {selectedEntry.keyInfo.year}</span>}
+                    {selectedEntry.facts.pdfBytes !== null && <span>· PDF {formatBytes(selectedEntry.facts.pdfBytes)}</span>}
+                    {selectedEntry.provenance.discoveredInRun && bridge.host?.openRun && (
+                      <button
+                        type="button"
+                        className="db-btn sm ghost"
+                        onClick={() => bridge.host?.openRun?.(selectedEntry.provenance.discoveredInRun!)}
+                      >
+                        来源任务 {selectedEntry.provenance.discoveredInRun.slice(0, 12)}… →
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                <div className="literature-reader-tabs">
+                  <div className="db-seg">
+                    <button
+                      type="button"
+                      className={`db-seg-btn ${viewState.docTab === "pdf" ? "active" : ""}`}
+                      onClick={() => updateState({ docTab: "pdf" })}
+                    >
+                      PDF 正文
+                    </button>
+                    <button
+                      type="button"
+                      className={`db-seg-btn ${viewState.docTab === "ai" ? "active" : ""}`}
+                      onClick={() => updateState({ docTab: "ai" })}
+                    >
+                      AI 精读
+                    </button>
+                    <button
+                      type="button"
+                      className={`db-seg-btn ${viewState.docTab === "human" ? "active" : ""}`}
+                      onClick={() => updateState({ docTab: "human" })}
+                    >
+                      人类笔记
+                    </button>
+                    <button
+                      type="button"
+                      className={`db-seg-btn ${viewState.docTab === "record" ? "active" : ""}`}
+                      onClick={() => updateState({ docTab: "record" })}
+                    >
+                      规范记录
+                    </button>
+                  </div>
+
+                  <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                    {selectedEntry.files.pdf && viewState.docTab !== "pdf" && (
+                      <button
+                        type="button"
+                        className={`db-btn sm ${viewState.splitPdf ? "primary" : ""}`}
+                        onClick={() => updateState({ splitPdf: !viewState.splitPdf })}
+                      >
+                        {viewState.splitPdf ? "关闭对照 PDF" : "PDF 对照"}
+                      </button>
+                    )}
+                    {selectedEntry.files.pdf && (
+                      <button
+                        type="button"
+                        className="db-btn sm"
+                        onClick={() => void bridge.fs.openInOs(`${selectedEntry.directory}/paper.pdf`)}
+                      >
+                        外部打开 PDF
+                      </button>
+                    )}
+                    {(viewState.docTab === "ai" || viewState.docTab === "human") && (
+                      docEditMode ? (
+                        <>
+                          <button type="button" className="db-btn sm" onClick={() => setDocEditMode(false)}>取消</button>
+                          <button type="button" className="db-btn sm primary" disabled={docSaving || !docIsDirty} onClick={() => void saveCurrentDoc()}>
+                            {docSaving ? "保存中…" : "保存"}
+                          </button>
+                        </>
+                      ) : (
+                        <button type="button" className="db-btn sm" onClick={() => setDocEditMode(true)}>
+                          {docContent ? "编辑" : "新建笔记"}
+                        </button>
+                      )
+                    )}
+                  </div>
+                </div>
+
+                <div className={`literature-reader-body ${viewState.splitPdf && pdfAssetUrl && viewState.docTab !== "pdf" ? "split-view" : ""}`}>
+                  {(viewState.docTab === "pdf" || (viewState.splitPdf && pdfAssetUrl)) && (
+                    pdfAssetUrl ? (
+                      <iframe className="literature-pdf-frame" src={pdfAssetUrl} title={selectedEntry.name || selectedEntry.key} />
+                    ) : (
+                      <div className="literature-empty">
+                        <strong>尚未下载 PDF 正文</strong>
+                        <span>该论文目录内暂未检测到 paper.pdf。</span>
+                      </div>
+                    )
+                  )}
+
+                  {viewState.docTab !== "pdf" && (
+                    viewState.docTab === "record" ? (
+                      <div className="literature-doc-scroll">
+                        {docLoading ? (
+                          <p style={{ color: "var(--muted)" }}>读取规范记录中…</p>
+                        ) : (
+                          <div className="db-prose">
+                            <h3>规范记录（record.json）</h3>
+                            {selectedEntry.summary && <blockquote><p>{selectedEntry.summary}</p></blockquote>}
+                            <pre><code>{recordData?.raw || "（未找到 record.json）"}</code></pre>
+                          </div>
+                        )}
+                      </div>
+                    ) : docEditMode ? (
+                      <div className="literature-editor-wrap">
+                        <textarea
+                          className="db-textarea"
+                          value={activeDraftValue}
+                          onChange={e => updateState(prev => ({
+                            ...prev,
+                            drafts: { ...prev.drafts, [activeDraftKey]: e.target.value },
+                          }))}
+                          onKeyDown={e => {
+                            if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") {
+                              e.preventDefault();
+                              void saveCurrentDoc();
+                            }
+                          }}
+                          placeholder={viewState.docTab === "human" ? "# 人工阅读笔记\n\n记录你的判断、质疑与实验灵感…" : "# AI 精读报告"}
+                        />
+                      </div>
+                    ) : (
+                      <div className="literature-doc-scroll" onClick={handleProseClick}>
+                        {docLoading ? (
+                          <p style={{ color: "var(--muted)" }}>读取中…</p>
+                        ) : docContent.trim() ? (
+                          <article
+                            className="db-prose"
+                            dangerouslySetInnerHTML={{ __html: renderMarkdownHtml(docContent) }}
+                          />
+                        ) : (
+                          <div className="literature-empty">
+                            <strong>{viewState.docTab === "ai" ? "尚未生成 AI 精读报告" : "尚未记录人工笔记"}</strong>
+                            <span>
+                              {viewState.docTab === "ai"
+                                ? "让 AI 通读正文后落盘写入 report-ai.md，或点击右上角手动编写。"
+                                : "report-human.md 对 AI 严格只读，点击右上角「新建笔记」开始记录。"}
+                            </span>
+                          </div>
+                        )}
+                      </div>
+                    )
+                  )}
+                </div>
+              </>
+            )}
+          </section>
+        </div>
+      )}
+
+      {/* VIEW 3: DOMAIN BRIEFINGS */}
+      {viewState.view === "briefings" && (
+        <div className="literature-briefings-wrap">
+          <aside className="literature-list-pane">
+            <div className="literature-list-head">
+              <span style={{ fontSize: 12, fontWeight: 600 }}>领域简报</span>
+              <span style={{ fontSize: 11.5, color: "var(--muted)" }}>{briefingEntries.length} 份</span>
+            </div>
+            <div className="literature-list-scroll">
+              {briefingEntries.length === 0 ? (
+                <div className="literature-empty">
+                  <strong>暂无领域简报</strong>
+                  <span>点击右上角「新建简报」，或让 AI 将综述简报写入 literature/briefings/*.md。</span>
+                </div>
+              ) : briefingEntries.map(item => (
+                <button
+                  key={item.slug}
+                  type="button"
+                  className={`literature-list-item ${selectedBriefing?.slug === item.slug ? "active" : ""}`}
+                  onClick={() => navigateState({ selectedBriefingSlug: item.slug })}
+                >
+                  <div className="literature-list-item-title">{item.title}</div>
+                  <div className="literature-list-item-meta">
+                    <span>{item.updatedAt.slice(0, 10)}</span>
+                    <span>· {formatBytes(item.bytes)}</span>
+                  </div>
+                </button>
+              ))}
+            </div>
+          </aside>
+
+          <section className="literature-reader-pane">
+            {!selectedBriefing ? (
+              <div className="literature-empty">
+                <strong>领域简报与综述矩阵</strong>
+                <span>用于沉淀多篇论文精读后的全景脉络、路线对比与研究空白（存放在 literature/briefings/）。</span>
+              </div>
+            ) : (
+              <>
+                <div className="literature-reader-head">
+                  <div className="literature-reader-title-row">
+                    <div>
+                      <h2 className="literature-reader-title">{selectedBriefing.title}</h2>
+                      <div className="literature-reader-meta">
+                        <code>{selectedBriefing.relativePath}</code>
+                        <span>更新于 {selectedBriefing.updatedAt.replace("T", " ").slice(0, 16)}</span>
+                      </div>
+                    </div>
+                    <div style={{ display: "flex", gap: 6 }}>
+                      {briefingEditMode ? (
+                        <>
+                          <button type="button" className="db-btn sm" onClick={() => setBriefingEditMode(false)}>取消</button>
+                          <button type="button" className="db-btn sm primary" onClick={() => void saveBriefing()}>保存</button>
+                        </>
+                      ) : (
+                        <>
+                          <button type="button" className="db-btn sm" onClick={() => setBriefingEditMode(true)}>编辑</button>
+                          <button type="button" className="db-btn sm" onClick={() => void bridge.fs.openInOs(selectedBriefing.relativePath)}>
+                            外部打开
+                          </button>
+                        </>
+                      )}
+                    </div>
+                  </div>
+                </div>
+                {briefingEditMode ? (
+                  <div className="literature-editor-wrap">
+                    <textarea
+                      className="db-textarea"
+                      value={viewState.drafts[selectedBriefing.relativePath] ?? briefingContent}
+                      onChange={e => updateState(prev => ({
+                        ...prev,
+                        drafts: { ...prev.drafts, [selectedBriefing.relativePath]: e.target.value },
+                      }))}
+                    />
+                  </div>
+                ) : (
+                  <div className="literature-doc-scroll" onClick={handleProseClick}>
+                    <article
+                      className="db-prose"
+                      dangerouslySetInnerHTML={{ __html: renderMarkdownHtml(briefingContent) }}
+                    />
+                  </div>
+                )}
+              </>
+            )}
+          </section>
+        </div>
+      )}
+
+      {/* CORPUS README MODAL */}
+      {readmeOpen && (
+        <div className="db-modal-backdrop" onClick={() => setReadmeOpen(false)}>
+          <div className="db-modal" style={{ width: "min(820px, 94vw)" }} onClick={e => e.stopPropagation()}>
+            <div className="db-modal-head">
+              <h3>语料总览（literature/README.md）</h3>
+              <button type="button" className="db-icon-btn" onClick={() => setReadmeOpen(false)}>×</button>
+            </div>
+            <div className="db-modal-body" onClick={handleProseClick}>
+              <article className="db-prose" dangerouslySetInnerHTML={{ __html: renderMarkdownHtml(readmeContent) }} />
+            </div>
+            <div className="db-modal-foot">
+              <button type="button" className="db-btn primary" disabled={readmeSyncing} onClick={() => void syncReadme()}>
+                {readmeSyncing ? "同步中…" : "按当前扫描刷新总表"}
+              </button>
+              <button type="button" className="db-btn" onClick={() => setReadmeOpen(false)}>关闭</button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* NEW BRIEFING MODAL */}
+      {newBriefingOpen && (
+        <div className="db-modal-backdrop" onClick={() => setNewBriefingOpen(false)}>
+          <div className="db-modal" style={{ width: "min(460px, 92vw)" }} onClick={e => e.stopPropagation()}>
+            <div className="db-modal-head">
+              <h3>新建领域简报</h3>
+              <button type="button" className="db-icon-btn" onClick={() => setNewBriefingOpen(false)}>×</button>
+            </div>
+            <div className="db-modal-body" style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+              <label style={{ display: "flex", flexDirection: "column", gap: 5 }}>
+                <span style={{ fontSize: 12, color: "var(--fg-2)" }}>文件标识（slug，英文/数字/连字符）</span>
+                <input
+                  className="db-input"
+                  value={newBriefingSlug}
+                  onChange={e => setNewBriefingSlug(e.target.value)}
+                  placeholder="例如 fpga-packet-classification-2026"
+                />
+              </label>
+              <label style={{ display: "flex", flexDirection: "column", gap: 5 }}>
+                <span style={{ fontSize: 12, color: "var(--fg-2)" }}>简报标题</span>
+                <input
+                  className="db-input"
+                  value={newBriefingTitle}
+                  onChange={e => setNewBriefingTitle(e.target.value)}
+                  placeholder="例如 FPGA 包分类硬件卸载领域简报"
+                />
+              </label>
+            </div>
+            <div className="db-modal-foot">
+              <button type="button" className="db-btn" onClick={() => setNewBriefingOpen(false)}>取消</button>
+              <button type="button" className="db-btn primary" onClick={() => void createBriefing()}>创建</button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};
