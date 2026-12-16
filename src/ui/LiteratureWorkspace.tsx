@@ -4,6 +4,9 @@ import type { LiteratureBriefingEntry, LiteratureBriefingsScan } from "../core/l
 import type { LiteratureCorpusEntry, LiteratureCorpusScan } from "../domain/literature-corpus.js";
 import { renderMarkdownHtml } from "./markdown.js";
 import "./literature.css";
+import { LibraryPanel } from "./LibraryPanel.js";
+import type { Catalog } from "../library/catalog.js";
+import { downloadProgress, isPendingDownload } from "../library/downloads.js";
 
 export type LiteratureViewTab = "catalog" | "browse" | "briefings";
 export type LiteratureGroupBy = "category" | "group" | "year" | "round";
@@ -93,7 +96,18 @@ function externalPaperUrl(entry: LiteratureCorpusEntry): string | null {
   if (entry.keyInfo.url && /^https?:\/\//i.test(entry.keyInfo.url)) return entry.keyInfo.url;
   if (entry.keyInfo.doi) return `https://doi.org/${encodeURIComponent(entry.keyInfo.doi)}`;
   if (entry.keyInfo.arxivId) return `https://arxiv.org/abs/${encodeURIComponent(entry.keyInfo.arxivId)}`;
+  if (entry.keyInfo.pmid) return `https://pubmed.ncbi.nlm.nih.gov/${encodeURIComponent(entry.keyInfo.pmid)}/`;
   return null;
+}
+
+function pendingLabel(entry: LiteratureCorpusEntry) {
+  if (entry.facts.reviewCandidate) return "候选 PDF 待核对";
+  switch (entry.facts.downloadStatus) {
+    case "verification_required": return "需要验证";
+    case "failed": return "下载失败";
+    case "downloaded": return "正文缺失";
+    default: return "待下载";
+  }
 }
 
 export interface LiteratureNavLocation {
@@ -132,7 +146,14 @@ export const LiteratureWorkspace: React.FC<LiteratureWorkspaceProps> = ({
     ...DEFAULT_LITERATURE_STATE,
     ...initialState,
   }));
-  const [scan, setScan] = useState<LiteratureCorpusScan | null>(null);
+  const [scan, setScan] = useState<Catalog | null>(null);
+  const [panel,setPanel]=useState<"groups"|"add"|null>(null);
+  const [chosen,setChosen]=useState<string[]>([]);
+  const [matchAll,setMatchAll]=useState(false);
+  const [page,setPage]=useState(0);
+  const generation=useRef(0);
+  const scopeId=bridge.scope.scopeId;
+  const [briefRefresh,setBriefRefresh]=useState(0);
   const [briefingsScan, setBriefingsScan] = useState<LiteratureBriefingsScan | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -257,30 +278,36 @@ export const LiteratureWorkspace: React.FC<LiteratureWorkspaceProps> = ({
     onStateChange?.(next);
   }, [navigationRequest, onStateChange]);
 
-  const loadAll = useCallback(async (silent = false) => {
-    if (!silent) setLoading(true);
+  const loadAll=useCallback(async(silent=false,refresh=true)=>{
+    const seq=++generation.current;
+    if(!silent)setLoading(true);
     setError(null);
     try {
-      const [corpusRes, briefRes] = await Promise.all([
-        bridge.invoke<LiteratureCorpusScan>("corpus.scan"),
-        bridge.invoke<LiteratureBriefingsScan>("briefings.list"),
-      ]);
-      setScan(corpusRes);
-      setBriefingsScan(briefRes);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
-    } finally {
-      if (!silent) setLoading(false);
-    }
-  }, [bridge]);
-
-  useEffect(() => {
-    void loadAll(false);
-  }, [bridge.scope.scopeId, bridge.scope.workspaceRoot, loadAll]);
-
-  useEffect(() => {
-    if (refreshToken > 0) void loadAll(true);
-  }, [refreshToken, loadAll]);
+      const result=await bridge.invoke<Catalog>("library.catalog",{scopeId,refresh});
+      if(seq!==generation.current)return;
+      setScan(result);
+      setChosen(ids=>ids.filter(id=>id==="ungrouped"||result.collections.some(g=>g.id===id)));
+    }catch(e){if(seq===generation.current)setError(String(e));}
+    finally{if(seq===generation.current)setLoading(false);}
+  },[bridge,scopeId]);
+  useEffect(()=>{
+    setScan(null);setChosen([]);setPanel(null);setBriefingsScan(null);
+    void loadAll(false,false);
+    return ()=>{generation.current++;};
+  },[scopeId,loadAll]);
+  useEffect(()=>{
+    if(viewState.view!=="briefings")return;
+    let alive=true;
+    void bridge.invoke<LiteratureBriefingsScan>("briefings.list")
+      .then(r=>{if(alive)setBriefingsScan(r);})
+      .catch(e=>{if(alive)setError(String(e));});
+    return ()=>{alive=false;};
+  },[bridge,scopeId,viewState.view,briefRefresh,refreshToken]);
+  const lastRefresh=useRef(refreshToken);
+  useEffect(()=>{
+    if(refreshToken!==lastRefresh.current) void loadAll(true);
+    lastRefresh.current=refreshToken;
+  },[refreshToken,loadAll]);
 
   // Keyboard shortcut `/` to focus search
   useEffect(() => {
@@ -297,23 +324,31 @@ export const LiteratureWorkspace: React.FC<LiteratureWorkspaceProps> = ({
 
   const entries = scan?.entries ?? [];
 
-  const filteredEntries = useMemo(() => {
+  const pendingOnly = viewState.artifactFilter === "pendingDownloads";
+  const selectMaterial = (artifactFilter: string) => {
+    updateState({ artifactFilter });
+    if (artifactFilter === "pendingDownloads") void loadAll(true);
+  };
+  useEffect(() => {
+    if (!pendingOnly || viewState.view === "briefings") return;
+    const refresh = () => void loadAll(true);
+    window.addEventListener("focus", refresh);
+    return () => window.removeEventListener("focus", refresh);
+  }, [pendingOnly, viewState.view, loadAll]);
+
+  const scopedEntries = useMemo(() => {
     const q = viewState.search.trim().toLowerCase();
-    const list = entries.filter(entry => {
+    const sets=chosen.map(id=>new Set(id==="ungrouped"?scan?.ungrouped:scan?.collections.find(g=>g.id===id)?.keys));
+    return entries.filter(entry => {
+      if(sets.length&&!(matchAll?sets.every(s=>s.has(entry.key)):sets.some(s=>s.has(entry.key))))return false;
       if (viewState.groupFilter && (entry.group ?? "") !== viewState.groupFilter) return false;
-      if (viewState.categoryFilter && (entry.category ?? "") !== viewState.categoryFilter) return false;
       if (viewState.roundFilter && String(entry.provenance.surveyRound ?? "") !== viewState.roundFilter) return false;
-      if (viewState.artifactFilter === "pdf" && !entry.files.pdf) return false;
-      if (viewState.artifactFilter === "noPdf" && entry.files.pdf) return false;
-      if (viewState.artifactFilter === "ai" && !entry.files.aiReport) return false;
-      if (viewState.artifactFilter === "human" && !entry.files.humanReport) return false;
-      if (viewState.artifactFilter === "issues" && entry.facts.missing.length === 0 && entry.files.record) return false;
       if (q) {
         const hay = [
           entry.key,
           entry.name ?? "",
           entry.summary ?? "",
-          entry.group ?? "",
+          entry.groupNames?.join(" ")??entry.group ?? "",
           entry.keyInfo.venue ?? "",
           String(entry.keyInfo.year ?? ""),
           entry.keyInfo.doi ?? "",
@@ -325,8 +360,25 @@ export const LiteratureWorkspace: React.FC<LiteratureWorkspaceProps> = ({
       }
       return true;
     });
-
-    const sorted = [...list];
+  }, [entries, viewState.search, viewState.groupFilter, viewState.roundFilter, chosen, matchAll, scan]);
+  const progress = useMemo(() => downloadProgress(viewState.categoryFilter
+    ? scopedEntries.filter(entry => entry.category === viewState.categoryFilter)
+    : scopedEntries), [scopedEntries, viewState.categoryFilter]);
+  const materialEntries = useMemo(() => {
+    return scopedEntries.filter(entry => {
+      switch (viewState.artifactFilter) {
+        case "pendingDownloads": return isPendingDownload(entry);
+        case "pdf": return entry.files.pdf;
+        case "noPdf": return !entry.files.pdf;
+        case "ai": return entry.files.aiReport;
+        case "human": return entry.files.humanReport;
+        case "issues": return entry.facts.missing.length > 0 || !entry.files.record;
+        default: return true;
+      }
+    });
+  }, [scopedEntries, viewState.artifactFilter]);
+  const filteredEntries = useMemo(() => {
+    const sorted = materialEntries.filter(entry => !viewState.categoryFilter || entry.category === viewState.categoryFilter);
     sorted.sort((a, b) => {
       switch (viewState.sortBy) {
         case "roundDesc":
@@ -350,10 +402,13 @@ export const LiteratureWorkspace: React.FC<LiteratureWorkspaceProps> = ({
       }
     });
     return sorted;
-  }, [entries, viewState]);
+  }, [materialEntries, viewState.sortBy, viewState.categoryFilter]);
+  useEffect(()=>setPage(0),[chosen,matchAll,viewState.search,viewState.categoryFilter,viewState.roundFilter,viewState.artifactFilter,viewState.groupFilter]);
+  const pages=Math.max(1,Math.ceil(filteredEntries.length/50));
+  const currentPage=Math.min(page,pages-1);
 
   const selectedEntry = useMemo(
-    () => entries.find(e => e.key === viewState.selectedKey) ?? filteredEntries[0] ?? null,
+    () => filteredEntries.find(e => e.key === viewState.selectedKey) ?? filteredEntries[0] ?? null,
     [entries, filteredEntries, viewState.selectedKey],
   );
 
@@ -361,7 +416,13 @@ export const LiteratureWorkspace: React.FC<LiteratureWorkspaceProps> = ({
     const map = new Map<string, LiteratureCorpusEntry[]>();
     for (const entry of filteredEntries) {
       let label: string;
-      if (viewState.groupBy === "group") label = entry.group || "未分组";
+      if(viewState.groupBy==="group"){
+        for(const name of entry.groupNames?.length?entry.groupNames:["未分组"]){
+          const bucket=map.get(name)??[];
+          bucket.push(entry);map.set(name,bucket);
+        }
+        continue;
+      }
       else if (viewState.groupBy === "year") label = entry.keyInfo.year ? String(entry.keyInfo.year) : "未知年份";
       else if (viewState.groupBy === "round") label = entry.provenance.surveyRound ? `第 ${entry.provenance.surveyRound} 轮` : "未标注轮次";
       else label = entry.category ? (CATEGORY_LABELS[entry.category] ?? entry.category) : "未分类";
@@ -381,7 +442,8 @@ export const LiteratureWorkspace: React.FC<LiteratureWorkspaceProps> = ({
   }, [selectedEntry, viewState.docTab]);
 
   useEffect(() => {
-    if (!selectedEntry) {
+    let alive=true;
+    if (viewState.view!=="browse"||!selectedEntry) {
       setDocContent("");
       setRecordData(null);
       return;
@@ -391,19 +453,21 @@ export const LiteratureWorkspace: React.FC<LiteratureWorkspaceProps> = ({
       bridge.invoke<{ exists: boolean; raw: string; record: Record<string, unknown> | null }>("record.read", {
         directory: selectedEntry.directory,
       })
-        .then(res => setRecordData(res))
-        .catch(() => setRecordData({ exists: false, raw: "", record: null }))
-        .finally(() => setDocLoading(false));
-      return;
+        .then(res => alive&&setRecordData(res))
+        .catch(() => alive&&setRecordData({ exists: false, raw: "", record: null }))
+        .finally(() => alive&&setDocLoading(false));
+      return ()=>{alive=false;};
     }
-    if (!currentDocRelPath) return;
+    if (!currentDocRelPath){setDocLoading(false);return;}
+    setDocContent("");
     setDocLoading(true);
     setDocEditMode(false);
     bridge.fs.readText(currentDocRelPath)
-      .then(res => setDocContent(res.content))
-      .catch(() => setDocContent(""))
-      .finally(() => setDocLoading(false));
-  }, [bridge, selectedEntry, viewState.docTab, currentDocRelPath]);
+      .then(res => alive&&setDocContent(res.content))
+      .catch(() => alive&&setDocContent(""))
+      .finally(() => alive&&setDocLoading(false));
+    return ()=>{alive=false;};
+  }, [bridge, selectedEntry, viewState.view, viewState.docTab, currentDocRelPath]);
 
   const activeDraftKey = currentDocRelPath ?? "";
   const activeDraftValue = activeDraftKey && activeDraftKey in viewState.drafts
@@ -445,9 +509,12 @@ export const LiteratureWorkspace: React.FC<LiteratureWorkspaceProps> = ({
       return;
     }
     setBriefingEditMode(false);
+    let alive=true;
+    setBriefingContent("");
     bridge.fs.readText(selectedBriefing.relativePath)
-      .then(res => setBriefingContent(res.content))
-      .catch(() => setBriefingContent(""));
+      .then(res => alive&&setBriefingContent(res.content))
+      .catch(() => alive&&setBriefingContent(""));
+    return ()=>{alive=false;};
   }, [bridge, viewState.view, selectedBriefing]);
 
   const saveBriefing = async () => {
@@ -463,7 +530,7 @@ export const LiteratureWorkspace: React.FC<LiteratureWorkspaceProps> = ({
       });
       setBriefingEditMode(false);
       bridge.ui.toast("领域简报已保存", "success");
-      void loadAll(true);
+      setBriefRefresh(n=>n+1);
     } catch (err) {
       bridge.ui.toast(err instanceof Error ? err.message : "保存失败", "error");
     }
@@ -483,7 +550,7 @@ export const LiteratureWorkspace: React.FC<LiteratureWorkspaceProps> = ({
       setNewBriefingOpen(false);
       setNewBriefingSlug("");
       setNewBriefingTitle("");
-      await loadAll(true);
+      setBriefRefresh(n=>n+1);
       updateState({ selectedBriefingSlug: slug });
       bridge.ui.toast(`已创建领域简报：${rel}`, "success");
     } catch (err) {
@@ -526,19 +593,32 @@ export const LiteratureWorkspace: React.FC<LiteratureWorkspaceProps> = ({
 
   const categoryCounts = useMemo(() => {
     const counts: Record<string, number> = {};
-    for (const entry of entries) {
+    for (const entry of materialEntries) {
       const key = entry.category ?? "uncategorized";
       counts[key] = (counts[key] ?? 0) + 1;
     }
     return counts;
-  }, [entries]);
+  }, [materialEntries]);
 
+  const [externalUrl,setExternalUrl]=useState<string|null>(null);
+  useEffect(()=>{
+    let alive=true,url="";
+    setExternalUrl(null);
+    if(!selectedEntry?.reference||viewState.view!=="browse"||viewState.docTab!=="pdf")return;
+    void bridge.invoke<{data:string}>("library.reference",{scopeId,key:selectedEntry.key}).then(({data})=>{
+      if(!alive)return;
+      const bytes=Uint8Array.from(atob(data),c=>c.charCodeAt(0));
+      url=URL.createObjectURL(new Blob([bytes],{type:"application/pdf"}));setExternalUrl(url);
+    }).catch(e=>{if(alive)bridge.ui.toast(String(e),"error");});
+    return ()=>{alive=false;if(url)URL.revokeObjectURL(url);};
+  },[selectedEntry,viewState.view,viewState.docTab,scopeId,bridge]);
   const pdfAssetUrl = selectedEntry?.files.pdf
     ? bridge.resolveAssetUrl(`${selectedEntry.directory}/paper.pdf`)
-    : null;
+    : externalUrl;
 
   return (
     <div className="literature-root" data-testid="literature-workspace">
+      {panel&&scan&&<LibraryPanel key={scopeId} scan={scan} bridge={bridge} start={panel} close={()=>setPanel(null)} refresh={()=>void loadAll(true)}/>}
       <header className="literature-toolbar">
         <div className="literature-toolbar-left">
           <h1 className="literature-title">{title ?? (bridge.mode === "standalone" ? "DashBear 文献台插件" : "文献台")}</h1>
@@ -574,6 +654,8 @@ export const LiteratureWorkspace: React.FC<LiteratureWorkspaceProps> = ({
         </div>
 
         <div className="literature-toolbar-actions">
+          <button className="db-btn primary" disabled={!scan} onClick={()=>setPanel("add")}>＋ 收录论文</button>
+          <button className="db-btn" disabled={!scan} onClick={()=>setPanel("groups")}>管理分组</button>
           {viewState.view === "briefings" && (
             <button type="button" className="db-btn primary" onClick={() => setNewBriefingOpen(true)}>
               新建简报
@@ -582,7 +664,7 @@ export const LiteratureWorkspace: React.FC<LiteratureWorkspaceProps> = ({
           <button type="button" className="db-btn" onClick={() => void openReadmeModal()}>
             语料总览
           </button>
-          <button type="button" className="db-btn" onClick={() => void loadAll(false)} disabled={loading}>
+          <button type="button" className="db-btn" onClick={() => {void loadAll(false);setBriefRefresh(n=>n+1);}} disabled={loading}>
             {loading ? "扫描中…" : "刷新"}
           </button>
         </div>
@@ -590,6 +672,24 @@ export const LiteratureWorkspace: React.FC<LiteratureWorkspaceProps> = ({
 
       {viewState.view !== "briefings" && (
         <div className="literature-filter-bar">
+          <button
+            type="button"
+            className={`db-btn${pendingOnly ? " primary" : ""}`}
+            disabled={!scan}
+            aria-pressed={pendingOnly}
+            title="当前筛选范围内，尚无本地 PDF 且未登记外部引用的论文。再次点击显示全部材料。"
+            onClick={() => selectMaterial(pendingOnly ? "" : "pendingDownloads")}
+          >
+            待下载论文 {scan ? progress.pendingDownloads : "…"}
+          </button>
+          <details className="lit-filter"><summary className="db-btn">分组筛选 {chosen.length||""} ▾</summary>
+            <div><label><input type="checkbox" checked={matchAll} onChange={e=>setMatchAll(e.target.checked)}/>同时命中所选组</label>
+            {[...(scan?.collections??[]),{id:"ungrouped",name:"未分组",keys:scan?.ungrouped??[]}].map(g=>
+              <label key={g.id}><input type="checkbox" checked={chosen.includes(g.id)}
+                onChange={()=>setChosen(c=>c.includes(g.id)?c.filter(k=>k!==g.id):[...c,g.id])}/>
+                {"parentId" in g&&g.parentId?"↳ ":""}{g.name} · {g.keys.length}</label>)}
+            <button className="db-btn" onClick={()=>setChosen([])}>全部分组</button></div>
+          </details>
           <div className="db-search-box">
             <span aria-hidden>⌕</span>
             <input
@@ -607,7 +707,7 @@ export const LiteratureWorkspace: React.FC<LiteratureWorkspaceProps> = ({
             onChange={e => updateState({ groupFilter: e.target.value })}
             aria-label="按主题筛选"
           >
-            <option value="">全部主题</option>
+            <option value="">全部实体目录</option>
             {(scan?.groups ?? []).map(g => (
               <option key={g.name} value={g.name}>{g.name} ({g.entries})</option>
             ))}
@@ -628,12 +728,13 @@ export const LiteratureWorkspace: React.FC<LiteratureWorkspaceProps> = ({
           <select
             className="db-select"
             value={viewState.artifactFilter}
-            onChange={e => updateState({ artifactFilter: e.target.value })}
+            onChange={e => selectMaterial(e.target.value)}
             aria-label="按材料筛选"
           >
             <option value="">全部材料</option>
             <option value="pdf">有 PDF 正文</option>
-            <option value="noPdf">缺 PDF 正文</option>
+            <option value="pendingDownloads">待下载论文</option>
+            <option value="noPdf" title="包含已登记外部引用的论文">缺本地 PDF</option>
             <option value="ai">有 AI 精读</option>
             <option value="human">有人类笔记</option>
             <option value="issues">缺材料 / 异常</option>
@@ -654,8 +755,14 @@ export const LiteratureWorkspace: React.FC<LiteratureWorkspaceProps> = ({
             <option value="title">按标题 A–Z</option>
           </select>
 
+          {pages>1&&viewState.view==="catalog"&&<div className="lit-wrap">
+            <button className="db-btn" disabled={!currentPage} onClick={()=>setPage(currentPage-1)}>上一页</button>
+            {currentPage+1}/{pages}
+            <button className="db-btn" disabled={currentPage+1>=pages} onClick={()=>setPage(currentPage+1)}>下一页</button></div>}
           <span className="literature-summary-stat">
-            {scan
+            {scan && pendingOnly
+              ? `共 ${progress.total} 篇 · 本地 PDF ${progress.withPdf} · 外部引用 ${progress.externalReferences} · 待下载 ${progress.pendingDownloads}`
+              : scan
               ? `共 ${filteredEntries.length}/${scan.counts.entries} 篇 · PDF ${scan.counts.withPdf} · AI精读 ${scan.counts.withAiReport} · 笔记 ${scan.counts.withHumanReport}`
               : "正在读取…"}
           </span>
@@ -681,13 +788,14 @@ export const LiteratureWorkspace: React.FC<LiteratureWorkspaceProps> = ({
       {/* VIEW 1: CATALOG */}
       {viewState.view === "catalog" && (
         <div className="literature-catalog-wrap">
+          {scan?.warnings?.map(w=><div className="literature-issues-strip" key={w}>{w}</div>)}
           <div className="literature-cat-strip">
             <button
               type="button"
               className={`literature-cat-chip ${viewState.categoryFilter === "" ? "active" : ""}`}
               onClick={() => updateState({ categoryFilter: "" })}
             >
-              全部 <span>{entries.length}</span>
+              全部 <span>{materialEntries.length}</span>
             </button>
             {CATEGORY_ORDER.map(cat => (
               <button
@@ -704,11 +812,11 @@ export const LiteratureWorkspace: React.FC<LiteratureWorkspaceProps> = ({
           <div className="literature-table-card">
             {filteredEntries.length === 0 ? (
               <div className="literature-empty">
-                <strong>{entries.length === 0 ? "当前工作区尚未收录论文" : "没有匹配的文献"}</strong>
+                <strong>{entries.length === 0 ? "当前工作区尚未收录论文" : pendingOnly && progress.total ? "当前范围没有待下载论文" : "没有匹配的文献"}</strong>
                 <span>
                   {entries.length === 0
                     ? "将论文存入 literature/papers/[<group>/]<key>/ 或使用 AI 调用 literature_* 工具检索与下载后刷新。"
-                    : "调整上方搜索词或筛选条件后重试。"}
+                    : pendingOnly ? "再次点击「待下载论文」查看全部材料，或调整其他筛选条件。" : "调整上方搜索词或筛选条件后重试。"}
                 </span>
               </div>
             ) : (
@@ -743,13 +851,13 @@ export const LiteratureWorkspace: React.FC<LiteratureWorkspaceProps> = ({
                   </tr>
                 </thead>
                 <tbody>
-                  {filteredEntries.map(entry => (
+                  {filteredEntries.slice(currentPage*50,(currentPage+1)*50).map(entry => (
                     <tr
                       key={entry.key}
                       onClick={() => navigateState({
                         selectedKey: entry.key,
                         view: "browse",
-                        docTab: entry.files.aiReport ? "ai" : entry.files.pdf ? "pdf" : "record",
+                        docTab: entry.files.aiReport ? "ai" : (entry.files.pdf||entry.reference) ? "pdf" : "record",
                       })}
                     >
                       <td>
@@ -769,14 +877,26 @@ export const LiteratureWorkspace: React.FC<LiteratureWorkspaceProps> = ({
                       <td>
                         <div>{entry.keyInfo.venue || "—"}</div>
                         <div style={{ fontSize: 11.5, color: "var(--muted)" }}>
-                          {entry.keyInfo.year ?? "—"} {entry.group ? `· ${entry.group}` : ""}
+                          {entry.keyInfo.year ?? "—"} {entry.groupNames?.join(" · ")}
                         </div>
                       </td>
                       <td>
                         <div className="literature-materials">
-                          <span className={`db-pill ${entry.files.pdf ? "green" : ""}`}>
-                            {entry.files.pdf ? "PDF" : "缺 PDF"}
+                          <span className={`db-pill ${entry.files.pdf ? "green" : ""}`} title={entry.facts.checkedAt ?? undefined}>
+                            {entry.files.pdf ? "PDF" : entry.reference ? "外部引用" : pendingLabel(entry)}
                           </span>
+                          {pendingOnly && externalPaperUrl(entry) && (
+                            <button type="button" className="db-btn sm" onClick={event => {
+                              event.stopPropagation();
+                              void bridge.openExternalUrl(externalPaperUrl(entry)!);
+                            }}>原文链接 ↗</button>
+                          )}
+                          {pendingOnly && (
+                            <button type="button" className="db-btn sm" title={entry.directory + "/paper.pdf"} onClick={event => {
+                              event.stopPropagation();
+                              void bridge.fs.openInOs(entry.directory);
+                            }}>打开目录</button>
+                          )}
                           {entry.files.aiReport && <span className="db-pill blue">AI 精读</span>}
                           {entry.files.humanReport && <span className="db-pill purple">人类笔记</span>}
                         </div>
@@ -1000,8 +1120,8 @@ export const LiteratureWorkspace: React.FC<LiteratureWorkspaceProps> = ({
                       <iframe className="literature-pdf-frame" src={pdfAssetUrl} title={selectedEntry.name || selectedEntry.key} />
                     ) : (
                       <div className="literature-empty">
-                        <strong>尚未下载 PDF 正文</strong>
-                        <span>该论文目录内暂未检测到 paper.pdf。</span>
+                        <strong>{selectedEntry.reference?"外部原件需定位或正在核对":"尚未下载 PDF 正文"}</strong>
+                        <span>{selectedEntry.reference?"可用 library locate 重新指定文件。":"该论文目录内暂未检测到 paper.pdf。"}</span>
                       </div>
                     )
                   )}

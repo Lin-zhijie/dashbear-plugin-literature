@@ -104,6 +104,7 @@ export interface PluginOverviewRegistration {
 }
 
 export interface PluginManifest {
+  cli?: {executable:string;catalog:string};
   /** 稳定技术 ID（如 "literature"） */
   id: string;
   /** 展示名（如 "文献台"） */

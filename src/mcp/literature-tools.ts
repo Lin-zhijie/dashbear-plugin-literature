@@ -1,5 +1,4 @@
 import { randomUUID } from "node:crypto";
-import type { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import {
   PluginError,
@@ -138,6 +137,7 @@ function toolError(error: NormalizedPluginError, traceId: string) {
       text: `${error.code}: ${error.message}${details} (traceId=${traceId})`,
     }],
     isError: true as const,
+    failure:error,traceId,
   };
 }
 
@@ -525,6 +525,7 @@ const corpusEntrySchema = z.object({
     sha256: z.string().nullable().optional(),
     identityStatus: z.string().nullable(),
     downloadStatus: z.string().nullable(),
+    reviewCandidate: z.string().nullable().optional(),
     checkedAt: z.string().nullable(),
     missing: z.array(z.string()),
   }),
@@ -560,16 +561,27 @@ export interface LiteratureToolDependencies {
   resolveScope?: LiteratureScopeResolver;
 }
 
-export function registerLiteratureTools(
-  server: McpServer,
-  dependencies: LiteratureToolDependencies,
-): void {
+export function literatureOperations(dependencies: LiteratureToolDependencies,
+) {
+  const commands = new Map<string,{title:string;description:string;schema:z.ZodType;output:z.ZodType;execute:(input:unknown)=>Promise<Record<string,unknown>>}>();
+  function define<I extends z.ZodObject>(
+    name:string, spec:{title:string;description:string;inputSchema:I;outputSchema:z.ZodType;annotations:Record<string,boolean>},
+    run:(input:z.output<I>)=>Promise<ReturnType<typeof toolResult>|ReturnType<typeof toolError>>
+  ){
+      commands.set(name.slice(11),{title:spec.title,description:spec.description,schema:spec.inputSchema,output:spec.outputSchema,execute:async input=>{
+        const parsed=spec.inputSchema.parse(input);
+        const result=await run(parsed);
+        if("isError" in result) throw Object.assign(new Error(result.failure.message),result.failure,{traceId:result.traceId});
+        spec.outputSchema.parse(result.structuredContent);
+        return result.structuredContent;
+    }});
+  }
   const { caller, service, traceSink } = dependencies;
   const mode: PluginMode = dependencies.mode ?? "embedded";
   const rootLabel = mode === "embedded" ? "<课题工作区>" : "<工作区>";
 
   // 1. 独立对称的文献台经验与引导入口（双模完全一致）
-  server.registerTool(
+  define(
     "literature_get_guidance",
     {
       title: "文献台使用哲学与领域经验",
@@ -624,7 +636,7 @@ export function registerLiteratureTools(
       computeHashes: z.boolean().default(false).describe("是否计算正文 sha256；默认关闭，避免每次列表都全量读盘"),
     });
 
-  server.registerTool(
+  define(
     "literature_corpus",
     {
       title: mode === "embedded" ? "课题文献库只读扫描" : "文献库只读扫描",
@@ -664,7 +676,7 @@ export function registerLiteratureTools(
   );
 
   // 3. 单源文献关键词检索
-  server.registerTool(
+  define(
     "literature_search",
     {
       title: "单源文献关键词检索",
@@ -725,7 +737,7 @@ export function registerLiteratureTools(
     pdfPath: z.string().trim().min(1).max(2048).optional().describe("可选已下载本地 PDF 路径（在 allowedRoots 内）；外部源限流或无 DOI 时用于确定性解析 References 节"),
   });
 
-  server.registerTool(
+  define(
     "literature_citations",
     {
       title: "前后向引文链条查找与多锚点共引聚合",
@@ -796,7 +808,7 @@ export function registerLiteratureTools(
   );
 
   // 5. 权威标识解析与取证
-  server.registerTool(
+  define(
     "literature_resolve",
     {
       title: "权威标识解析与取证报告",
@@ -845,7 +857,7 @@ export function registerLiteratureTools(
   );
 
   // 6. 原始记录规范化
-  server.registerTool(
+  define(
     "literature_normalize",
     {
       title: "文献原始响应规范化",
@@ -916,7 +928,7 @@ export function registerLiteratureTools(
   );
 
   // 7. 只读校验与保守去重
-  server.registerTool(
+  define(
     "literature_audit",
     {
       title: "文献记录只读校验与保守去重",
@@ -951,7 +963,7 @@ export function registerLiteratureTools(
   );
 
   // 8. 单篇 PDF 下载（路径描述按 mode 切换）
-  server.registerTool(
+  define(
     "literature_download",
     {
       title: "单篇论文 PDF 下载",
@@ -1014,7 +1026,7 @@ export function registerLiteratureTools(
   );
 
   // 9. PDF 身份核验
-  server.registerTool(
+  define(
     "literature_verify_pdf",
     {
       title: "PDF 论文身份核验",
@@ -1062,7 +1074,7 @@ export function registerLiteratureTools(
   );
 
   // 10. 标准引用文件导出
-  server.registerTool(
+  define(
     "literature_export",
     {
       title: "标准引用文件导出",
@@ -1112,4 +1124,5 @@ export function registerLiteratureTools(
       }
     },
   );
+  return commands;
 }

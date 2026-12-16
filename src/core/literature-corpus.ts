@@ -29,8 +29,25 @@ function toPosix(value: string): string {
   return value.replaceAll(path.sep, "/");
 }
 
-async function isFile(target: string): Promise<boolean> {
-  return fs.stat(target).then(stat => stat.isFile(), () => false);
+// Bounded metadata cache. Content writes invalidate even when size is unchanged.
+const records = new Map<string, {stamp:string; value:unknown}>();
+async function readRecord(file:string) {
+  const s = await fs.lstat(file,{bigint:true});
+  if (!s.isFile()) throw new Error("record.json 不是常规文件");
+  const stamp = [s.ino,s.size,s.mtimeNs,s.ctimeNs].join(":");
+  const cached = records.get(file);
+  if (cached?.stamp===stamp) return cached.value;
+  const value:unknown=JSON.parse((await fs.readFile(file,"utf8")).replace(/^\uFEFF/,""));
+  if(records.size>=4096) records.delete(records.keys().next().value!);
+  records.set(file,{stamp,value});
+  return value;
+}
+
+async function listDirs(p:string){
+  return fs.readdir(p,{withFileTypes:true}).catch(error=>{
+    if(error.code==="ENOENT") return [];
+    throw error;
+  });
 }
 
 function asString(value: unknown): string | null {
@@ -111,35 +128,32 @@ export async function scanLiteratureCorpus(
   }
 
   const groups: string[] = [];
-  const flatKeys: string[] = [];
-  const top = await fs.readdir(papersRoot, { withFileTypes: true }).catch(() => []);
-  // papers/ 下既可以直接放论文目录（不分组），也可以放主题分组目录；靠内容和已知文件名区分。
-  for (const child of top) {
-    if (!child.isDirectory()) continue;
-    const names = await fs.readdir(path.join(papersRoot, child.name), { withFileTypes: true }).catch(() => []);
-    const hasPaperFile = names.some(item => item.isFile() && (KNOWN_FILES as readonly string[]).includes(item.name));
-    if (hasPaperFile) flatKeys.push(child.name);
-    else groups.push(child.name);
-  }
-
-  if (options.group === undefined) {
-    for (const key of flatKeys.sort((left, right) => left.localeCompare(right))) {
-      const entry = await readPaperDirectory(workspaceRoot, path.join(papersRoot, key), key, null, options, issues, seen);
-      if (entry !== undefined) entries.push(entry);
+  const top = await listDirs(papersRoot);
+  const jobs: {dir:string; key:string; group:string|null; names:string[]}[]=[];
+  const directories=top.filter(d=>d.isDirectory());
+  for(let offset=0;offset<directories.length;offset+=16) {
+    const batch=directories.slice(offset,offset+16);
+    const listings=await Promise.all(batch.map(d=>listDirs(path.join(papersRoot,d.name))));
+    for(const [i,child] of batch.entries()){
+    const dir=path.join(papersRoot,child.name);
+    const names=listings[i]!;
+    if(names.some(n=>n.isFile() && KNOWN_FILES.some(f=>n.name===f))){
+      if(options.group===undefined) jobs.push({dir,key:child.name,group:null,names:names.filter(n=>n.isFile()).map(n=>n.name)});
+    }else{
+      groups.push(child.name);
+      if(options.group!==undefined && child.name!==options.group) continue;
+      for(const sub of names) if(sub.isDirectory()) jobs.push({dir:path.join(dir,sub.name),key:sub.name,group:child.name,names:[]});
     }
   }
-
-  for (const group of groups.sort((left, right) => left.localeCompare(right))) {
-    if (options.group !== undefined && options.group !== group) continue;
-    const groupDir = path.join(papersRoot, group);
-    const children = await fs.readdir(groupDir, { withFileTypes: true }).catch(() => []);
-    for (const child of children) {
-      if (!child.isDirectory()) continue;
-      const entry = await readPaperDirectory(workspaceRoot, path.join(groupDir, child.name), child.name, group, options, issues, seen);
-      if (entry !== undefined) entries.push(entry);
-    }
   }
-
+  jobs.sort((a,b)=>(a.group??"").localeCompare(b.group??"")||a.key.localeCompare(b.key));
+  for(let i=0;i<jobs.length;i+=16){
+    const chunk=jobs.slice(i,i+16);
+    const names=await Promise.all(chunk.map(async job=>job.group===null?job.names:
+      (await listDirs(job.dir)).filter(n=>n.isFile()).map(n=>n.name)));
+    const results=await Promise.all(chunk.map((j,k)=>readPaperDirectory(workspaceRoot,j.dir,j.key,j.group,options,issues,seen,names[k]!)));
+    for(const entry of results) if(entry) entries.push(entry);
+  }
   const visible = options.round === undefined
     ? entries
     : entries.filter(entry => entry.provenance.surveyRound === options.round);
@@ -181,6 +195,10 @@ export async function scanLiteratureCorpus(
   };
 }
 
+export async function readSinglePaper(root:string,dir:string,key:string,group:string|null){
+ const names=(await listDirs(dir)).filter(n=>n.isFile()).map(n=>n.name);
+ return readPaperDirectory(root,dir,key,group,{},[],new Map(),names);
+}
 async function readPaperDirectory(
   workspaceRoot: string,
   paperDir: string,
@@ -189,10 +207,11 @@ async function readPaperDirectory(
   options: ScanCorpusOptions,
   issues: LiteratureCorpusIssue[],
   seen: Map<string, string>,
+  names: string[],
 ): Promise<LiteratureCorpusEntry | undefined> {
   const relative = toPosix(path.relative(workspaceRoot, paperDir));
   const present: Record<string, boolean> = {};
-  for (const name of KNOWN_FILES) present[name] = await isFile(path.join(paperDir, name));
+  for (const name of KNOWN_FILES) present[name] = names.includes(name);
   if (!KNOWN_FILES.some(name => present[name])) return undefined;
 
   const previous = seen.get(key);
@@ -205,7 +224,7 @@ async function readPaperDirectory(
   let record: Record<string, unknown> = {};
   if (present[RECORD_FILE]) {
     try {
-      const parsed = JSON.parse(await fs.readFile(path.join(paperDir, RECORD_FILE), "utf8")) as unknown;
+      const parsed = await readRecord(path.join(paperDir, RECORD_FILE));
       if (parsed !== null && typeof parsed === "object" && !Array.isArray(parsed)) record = parsed as Record<string, unknown>;
       else issues.push({ key, kind: "record_unreadable", detail: "record.json 不是对象" });
     } catch (error) {
@@ -226,14 +245,17 @@ async function readPaperDirectory(
   if (!present[AI_REPORT_FILE]) missing.push(AI_REPORT_FILE);
   if (!present[HUMAN_REPORT_FILE]) missing.push(HUMAN_REPORT_FILE);
 
-  const pdfBytes = present[PAPER_FILE]
-    ? await fs.stat(path.join(paperDir, PAPER_FILE)).then(stat => stat.size, () => null)
-    : null;
+  const pdfStat=present[PAPER_FILE]?await fs.lstat(path.join(paperDir,PAPER_FILE)).catch(()=>null):null;
+  const pdfBytes=pdfStat?.isFile()?pdfStat.size:null;
   const sha256 = options.computeHashes === true && pdfBytes !== null
     ? createHash("sha256").update(await fs.readFile(path.join(paperDir, PAPER_FILE))).digest("hex")
     : undefined;
 
   const evidence = record.evidence as Record<string, unknown> | undefined;
+  const material=record.material as {sha256?:string;kind?:string;mtimeMs?:number;size?:number}|undefined;
+  const materialHash=asString(material?.sha256??record.sha256??evidence?.sha256);
+  const stale=sha256&&materialHash ? sha256!==materialHash : material?.kind==="managed"&&
+    (!pdfStat||material.size!==undefined&&material.size!==pdfBytes||material.mtimeMs!==undefined&&material.mtimeMs!==pdfStat.mtimeMs);
   const prov = (record.provenance && typeof record.provenance === "object" && !Array.isArray(record.provenance))
     ? (record.provenance as Record<string, unknown>)
     : undefined;
@@ -242,6 +264,8 @@ async function readPaperDirectory(
     group,
     directory: relative,
     name: asString(record.title),
+    reference: (record.material as {kind?:string}|undefined)?.kind==="reference",
+    materialHash,
     category: declared,
     summary: asString(record.summary),
     provenance: {
@@ -255,12 +279,13 @@ async function readPaperDirectory(
       year: asNumber(record.year),
       authors: asStringArray(record.authors),
       doi: asString(record.doi),
-      arxivId: asString(record.arxivId),
+      arxivId: asString(record.arxivId ?? record.arxiv_id ?? record.arxiv_base_id),
+      pmid: asString(record.pmid ?? record.pubmed_id),
       url: asString(record.url) ?? asString(record.sourceUrl),
       keywords: asStringArray(record.keywords),
-      publicationType: asString(record.publicationType),
-      openAccessStatus: asString(record.openAccessStatus),
-      sourcePlatforms: asStringArray(record.sourcePlatforms),
+      publicationType: asString(record.publicationType ?? record.publication_type),
+      openAccessStatus: asString(record.openAccessStatus ?? record.open_access_status),
+      sourcePlatforms: asStringArray(record.sourcePlatforms ?? record.source_platforms),
       related: asRelatedArray(record.related),
     },
     files: {
@@ -272,8 +297,9 @@ async function readPaperDirectory(
     facts: {
       pdfBytes,
       ...(sha256 === undefined ? {} : { sha256 }),
-      identityStatus: asString(evidence?.paperIdentityStatus),
+      identityStatus: stale?"unverified":asString(evidence?.paperIdentityStatus),
       downloadStatus: asString(evidence?.downloadStatus),
+      reviewCandidate: asString(evidence?.candidate),
       checkedAt: asString(evidence?.checkedAt),
       missing,
     },

@@ -139,7 +139,7 @@ export class PostMessageHostBridge implements PluginHostBridge {
   }
 
   async invoke<T = unknown>(action: string, payload?: unknown): Promise<T> {
-    return (await this.request("invoke", { action, payload })) as T;
+    return (await this.request("invoke", { action, payload },action==="library.ingest"?900_000:REQUEST_TIMEOUT_MS)) as T;
   }
 
   readonly fs = {
@@ -178,13 +178,13 @@ export class PostMessageHostBridge implements PluginHostBridge {
     },
   };
 
-  private request(method: string, params?: unknown): Promise<unknown> {
+  private request(method: string, params?: unknown,timeout=REQUEST_TIMEOUT_MS): Promise<unknown> {
     const reqId = `${this.instanceId}-${++this.reqSeq}`;
     return new Promise<unknown>((resolve, reject) => {
       const timer = setTimeout(() => {
         this.pending.delete(reqId);
         reject(new Error(`宿主未响应请求：${method}`));
-      }, REQUEST_TIMEOUT_MS);
+      }, timeout);
       this.pending.set(reqId, { resolve, reject, timer });
       this.postToHost({ type: "req", reqId, method, params: params ?? null });
     });

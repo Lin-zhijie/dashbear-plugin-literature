@@ -160,9 +160,12 @@ export const LiteratureStandaloneApp: React.FC = () => {
     else document.documentElement.dataset.accent = accent;
   }, [accent]);
 
-  const refreshState = useCallback(async () => {
+  const stateRequest=useRef(0);
+  const refreshState = useCallback(async (settings=false) => {
+    const id=++stateRequest.current;
     try {
-      const next = await apiJson<LiteratureServerState>("/api/state");
+      const next = await apiJson<LiteratureServerState>(settings?"/api/state":"/api/state?view=library");
+      if(id!==stateRequest.current)return;
       setServerState(next);
     } catch (err) {
       showToast(err instanceof Error ? err.message : "连接文献台服务失败", "error");
@@ -188,7 +191,7 @@ export const LiteratureStandaloneApp: React.FC = () => {
   useEffect(() => {
     if (tab === "settings") {
       void refreshClients();
-      void refreshState();
+      void refreshState(true);
     } else if (tab === "guidance" && !guidance) {
       apiJson<PluginGuidanceSnapshot>("/api/bridge/invoke", {
         method: "POST",
@@ -267,32 +270,13 @@ export const LiteratureStandaloneApp: React.FC = () => {
     }
   };
 
-  const clientAction = async (client: string, op: "register" | "unregister") => {
+  const clientAction = async (client: string, op: "unregister") => {
     try {
       const updated = await apiJson<LiteratureClientStatus>(`/api/clients/${client}/${op}`, { method: "POST" });
       setClients(prev => prev.map(item => (item.client === client ? updated : item)));
-      showToast(updated.message, updated.ok || op === "unregister" ? "success" : "error");
+      showToast(updated.message, updated.ok ? "success" : "error");
     } catch (err) {
       showToast(err instanceof Error ? err.message : "操作失败", "error");
-    }
-  };
-
-  const copySnippet = async () => {
-    try {
-      const res = await apiJson<{ snippet: string }>("/api/clients/snippet", { method: "POST" });
-      await navigator.clipboard.writeText(res.snippet);
-      showToast("已复制文献台 MCP JSON 接入片段到剪贴板", "success");
-    } catch (err) {
-      showToast(err instanceof Error ? err.message : "复制失败", "error");
-    }
-  };
-
-  const runProbe = async () => {
-    try {
-      const res = await apiJson<{ ready: boolean; message: string }>("/api/clients/probe", { method: "POST" });
-      showToast(res.message, res.ready ? "success" : "error");
-    } catch (err) {
-      showToast(err instanceof Error ? err.message : "探测失败", "error");
     }
   };
 
@@ -374,7 +358,7 @@ export const LiteratureStandaloneApp: React.FC = () => {
           <div className="literature-status-row">
             <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
               <span className={`db-dot ${serverState ? "ok" : "warn"}`} />
-              <span>{serverState ? "文献台 MCP 运行中" : "连接中…"}</span>
+              <span>{serverState?"文献台已连接":"连接中…"}</span>
             </span>
             <span style={{ fontSize: 11 }}>v{serverState?.version ?? "0.2"}</span>
           </div>
@@ -397,6 +381,7 @@ export const LiteratureStandaloneApp: React.FC = () => {
       <main className="literature-main">
         {tab === "workspace" && bridge && (
           <LiteratureWorkspace
+            key={bridge.scope.scopeId}
             bridge={bridge}
             initialState={navRef.current.literature}
             navigationRequest={literatureNavRequest}
@@ -450,35 +435,23 @@ export const LiteratureStandaloneApp: React.FC = () => {
             <div className="literature-section-head">
               <div>
                 <h1>连接与设置</h1>
-                <p>将文献台作为独立 MCP 小核接入任意 AI 客户端，管理授权工作目录与外观。</p>
-              </div>
-              <div style={{ display: "flex", gap: 6 }}>
-                <button type="button" className="db-btn" onClick={() => void runProbe()}>探测协议连通</button>
-                <button type="button" className="db-btn primary" onClick={() => void copySnippet()}>复制通用 MCP 片段</button>
+                <p>使用本地 CLI 运行文献命令，管理工作目录与外观。</p>
               </div>
             </div>
 
             <div className="literature-settings-grid">
               <section className="literature-panel">
-                <h3>独立 MCP 端点</h3>
-                <p className="literature-panel-desc">文献台独立提供 Streamable HTTP MCP，包含 {serverState.tools.length} 个文献与调研工具。</p>
-                <div style={{ display: "flex", flexWrap: "wrap", gap: 10, alignItems: "center" }}>
-                  <code className="db-pill">{serverState.endpoint}</code>
-                  <span style={{ fontSize: 12, color: "var(--muted)" }}>配置文件：{serverState.configPath}</span>
-                </div>
-                <div style={{ display: "flex", flexWrap: "wrap", gap: 5, marginTop: 10 }}>
-                  {serverState.tools.map(t => <code key={t} className="db-pill">{t}</code>)}
-                </div>
+                <h3>本地命令</h3><p><code>dashbear-literature --help</code></p><p>查看当前工作目录与引导是否可用</p><code>dashbear-literature doctor --json</code><p>{serverState.configPath}</p>
               </section>
 
               <section className="literature-panel">
                 <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 4 }}>
-                  <h3>AI 客户端独立接入</h3>
+                  <h3>旧版连接清理</h3>
                   <button type="button" className="db-btn sm" disabled={clientsLoading} onClick={() => void refreshClients()}>
                     {clientsLoading ? "检查中…" : "重新检查"}
                   </button>
                 </div>
-                <p className="literature-panel-desc">使用独立服务名 <code>dashbear-plugin-literature</code> 与独立环境变量 <code>DASHBEAR_LITERATURE_KERNEL_TOKEN</code>，不影响其他 MCP 服务。</p>
+                <p className="literature-panel-desc">旧版文献 MCP 已由 CLI 替代。可在这里移除旧连接。</p>
                 {clients.map(item => (
                   <div key={item.client} className="literature-client-row">
                     <div>
@@ -492,14 +465,7 @@ export const LiteratureStandaloneApp: React.FC = () => {
                       <p className="literature-client-msg">{item.message}</p>
                     </div>
                     <div style={{ display: "flex", gap: 6, flex: "none" }}>
-                      {item.writable ? (
-                        <>
-                          <button type="button" className="db-btn sm primary" onClick={() => void clientAction(item.client, "register")}>接入</button>
-                          <button type="button" className="db-btn sm" onClick={() => void clientAction(item.client, "unregister")}>移除</button>
-                        </>
-                      ) : (
-                        <button type="button" className="db-btn sm primary" onClick={() => void copySnippet()}>复制片段</button>
-                      )}
+                      {item.writable&&<button type="button" className="db-btn sm" onClick={()=>void clientAction(item.client,"unregister")}>移除旧连接</button>}
                     </div>
                   </div>
                 ))}

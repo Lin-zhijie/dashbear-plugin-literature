@@ -1,5 +1,4 @@
 import { execFile } from "node:child_process";
-import { createHash, timingSafeEqual } from "node:crypto";
 import { createReadStream, existsSync, promises as fs } from "node:fs";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import path from "node:path";
@@ -7,32 +6,22 @@ import { fileURLToPath } from "node:url";
 import {
   localhostHostValidation,
   localhostOriginValidation,
-  toNodeHandler,
 } from "@modelcontextprotocol/node";
-import { createMcpHandler, McpServer } from "@modelcontextprotocol/server";
 import type {
-  PluginCallerIdentity,
   PluginTraceEvent,
   PluginTraceSink,
   WorkspaceScope,
 } from "../types/plugin-contract.js";
-import { LiteratureService } from "../application/literature-service.js";
 import { handleLiteratureBridgeAction } from "../bridge/actions.js";
 import { assertInside } from "../core/filesystem.js";
 import { checkLiteratureRuntime } from "../core/runtime-check.js";
-import { LITERATURE_MANIFEST, LITERATURE_TOOL_NAMES } from "../manifest.js";
-import { registerLiteratureTools } from "../mcp/literature-tools.js";
+import { LITERATURE_MANIFEST } from "../manifest.js";
 import {
-  literatureMcpSnippet,
   inspectAllLiteratureClients,
   inspectLiteratureAntigravity,
   inspectLiteratureCodex,
   inspectLiteratureDsh,
   inspectLiteratureMcode,
-  probeLiteratureMcpReadiness,
-  registerLiteratureAntigravity,
-  registerLiteratureCodex,
-  registerLiteratureDsh,
   unregisterLiteratureAntigravity,
   unregisterLiteratureCodex,
   unregisterLiteratureDsh,
@@ -110,12 +99,6 @@ async function readJsonBody(req: IncomingMessage): Promise<Record<string, unknow
   return parsed as Record<string, unknown>;
 }
 
-function safeTokenEquals(expected: string, candidate: string): boolean {
-  const a = createHash("sha256").update(expected).digest();
-  const b = createHash("sha256").update(candidate).digest();
-  return timingSafeEqual(a, b);
-}
-
 function openPathInOs(target: string): Promise<void> {
   return new Promise((resolve, reject) => {
     if (process.platform === "win32") {
@@ -152,77 +135,6 @@ export async function startLiteratureStandaloneServer(options: {
     displayName: path.basename(config.activeWorkspace) || config.activeWorkspace,
   });
 
-  const resolveScope = async (
-    input: { topicId?: string; workspaceRoot?: string },
-    caller: PluginCallerIdentity,
-  ): Promise<WorkspaceScope> => {
-    const requested = input.workspaceRoot ? path.resolve(input.workspaceRoot) : config.activeWorkspace;
-    let allowed = false;
-    for (const root of caller.allowedRoots) {
-      try {
-        assertInside(root, requested);
-        allowed = true;
-        break;
-      } catch {
-        // continue
-      }
-    }
-    if (!allowed && caller.allowedRoots.length > 0) {
-      throw new Error(`工作目录不在授权范围内：${requested}`);
-    }
-    return {
-      scopeId: requested,
-      workspaceRoot: requested,
-      displayName: path.basename(requested) || requested,
-    };
-  };
-
-  const literatureService = new LiteratureService({
-    mode: "standalone",
-    resolveScope,
-    downloadRuntime: {
-      profileRoot: path.join(config.dataDir, "browser-profile"),
-    },
-  });
-
-  const mcpHandler = createMcpHandler(
-    () => {
-      const server = new McpServer(
-        { name: "dashbear-plugin-literature", version: LITERATURE_MANIFEST.version },
-        {
-          maxToolInputElements: 10_000,
-          instructions: [
-            "DashBear 文献台是独立的学术文献检索、精读落盘与领域简报 MCP 小核。",
-            "首次开展文献调研、下载或精读前，请调用 literature_get_guidance(category=\"bootstrap\") 获取完整工作哲学、目录约定与学科顶会顶刊导航。",
-            "论文正文与精读报告统一存放在 <工作区>/literature/papers/[<group>/]<key>/，领域简报存放在 <工作区>/literature/briefings/。",
-          ].join("\n"),
-        },
-      );
-      const caller: PluginCallerIdentity = {
-        id: "dashbear-plugin-literature-agent",
-        kind: "external-agent",
-        allowedRoots: config.workspaces,
-      };
-      registerLiteratureTools(server, {
-        caller,
-        service: literatureService,
-        traceSink,
-        mode: "standalone",
-        resolveScope,
-      });
-      return server;
-    },
-    {
-      legacy: "stateless",
-      responseMode: "auto",
-      maxRequestBodySize: 1_048_576,
-    },
-  );
-
-  const nodeMcpHandler = toNodeHandler(mcpHandler, {
-    maxRequestBodySize: 1_048_576,
-    onerror: error => console.error("文献台 MCP HTTP error", error),
-  });
   const validateHost = localhostHostValidation();
   const validateOrigin = localhostOriginValidation();
 
@@ -241,30 +153,13 @@ export async function startLiteratureStandaloneServer(options: {
       const url = new URL(req.url ?? "/", `http://127.0.0.1:${config.port || 80}`);
       const pathname = url.pathname;
 
-      // 1. Standalone Streamable HTTP MCP endpoint (Bearer token protected)
-      if (pathname === "/mcp") {
-        if (!validateOrigin(req, res)) return;
-        const auth = req.headers.authorization ?? "";
-        const match = /^Bearer\s+(.+)$/i.exec(auth.trim());
-        if (!match?.[1] || !safeTokenEquals(config.token, match[1].trim())) {
-          res.writeHead(401, {
-            "content-type": "application/json; charset=utf-8",
-            "www-authenticate": "Bearer",
-          });
-          res.end(JSON.stringify({ error: { code: "UNAUTHORIZED", message: "Invalid Bearer token" } }));
-          return;
-        }
-        await nodeMcpHandler(
-          req as unknown as Parameters<typeof nodeMcpHandler>[0],
-          res as unknown as Parameters<typeof nodeMcpHandler>[1],
-        );
-        return;
-      }
+      if(pathname==="/mcp") return sendJson(res,404,{error:"Use dashbear-literature --help"});
+      if(!validateOrigin(req,res))return;
 
       // 2. Local Showcase UI Bridge & Management APIs (loopback-only)
       try {
         if (pathname === "/api/state" && req.method === "GET") {
-          const runtime = await checkLiteratureRuntime();
+          const runtime = url.searchParams.get("view")==="library"?[]:await checkLiteratureRuntime();
           sendJson(res, 200, {
             name: LITERATURE_MANIFEST.standaloneName,
             version: LITERATURE_MANIFEST.version,
@@ -277,7 +172,7 @@ export async function startLiteratureStandaloneServer(options: {
               workspaceRoot: w,
               displayName: path.basename(w) || w,
             })),
-            tools: [...LITERATURE_TOOL_NAMES],
+            tools: [], cli: LITERATURE_MANIFEST.cli,
             runtime,
             traces: traceSink.listRecent(40),
           });
@@ -364,40 +259,20 @@ export async function startLiteratureStandaloneServer(options: {
           return;
         }
 
-        if (pathname === "/api/clients/probe" && req.method === "POST") {
-          const probe = await probeLiteratureMcpReadiness(config.endpoint, config.token);
-          sendJson(res, 200, probe);
-          return;
-        }
-
-        if (pathname === "/api/clients/snippet" && req.method === "POST") {
-          sendJson(res, 200, {
-            endpoint: config.endpoint,
-            snippet: literatureMcpSnippet(config.endpoint, config.token),
-          });
-          return;
-        }
-
-        const clientMatch = /^\/api\/clients\/(codex|dsh|mcode|antigravity)\/(register|unregister|inspect)$/.exec(pathname);
+        const clientMatch = /^\/api\/clients\/(codex|dsh|mcode|antigravity)\/(unregister|inspect)$/.exec(pathname);
         if (clientMatch && req.method === "POST") {
           const [, clientName, op] = clientMatch;
           let status;
           if (clientName === "codex") {
-            status = op === "register"
-              ? await registerLiteratureCodex(config.endpoint, config.token)
-              : op === "unregister"
+            status = op === "unregister"
                 ? await unregisterLiteratureCodex(config.endpoint, config.token)
                 : await inspectLiteratureCodex(config.endpoint, config.token);
           } else if (clientName === "dsh") {
-            status = op === "register"
-              ? await registerLiteratureDsh(config.endpoint, config.token)
-              : op === "unregister"
+            status = op === "unregister"
                 ? await unregisterLiteratureDsh(config.endpoint, config.token)
                 : await inspectLiteratureDsh(config.endpoint, config.token);
           } else if (clientName === "antigravity") {
-            status = op === "register"
-              ? await registerLiteratureAntigravity(config.endpoint, config.token)
-              : op === "unregister"
+            status = op === "unregister"
                 ? await unregisterLiteratureAntigravity(config.endpoint, config.token)
                 : await inspectLiteratureAntigravity(config.endpoint, config.token);
           } else {
@@ -447,7 +322,7 @@ export async function startLiteratureStandaloneServer(options: {
         const uiStat = await fs.stat(filePath).catch(() => undefined);
         if (!uiStat || !uiStat.isFile()) {
           res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
-          res.end("<!doctype html><html><body style='font-family:system-ui;padding:32px'><h2>文献台独立小核服务已运行</h2><p>MCP endpoint active. Build UI with <code>npm run build:ui</code> to open the showcase.</p></body></html>");
+          res.end("<!doctype html><html><body style='font-family:system-ui;padding:32px'><h2>文献台独立小核服务已运行</h2><p>Build UI with <code>npm run build:ui</code> to open the showcase.</p></body></html>");
           return;
         }
         const ext = path.extname(filePath).toLowerCase();
@@ -470,7 +345,6 @@ export async function startLiteratureStandaloneServer(options: {
 
   const address = server.address();
   if (!address || typeof address === "string") {
-    await mcpHandler.close();
     throw new Error("文献台独立小核未绑定 TCP 端口");
   }
   const boundPort = address.port;
@@ -492,7 +366,6 @@ export async function startLiteratureStandaloneServer(options: {
         server.close(err => (err ? reject(err) : resolve()));
         server.closeAllConnections?.();
       });
-      await mcpHandler.close();
     },
   };
 }

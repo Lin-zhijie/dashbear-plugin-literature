@@ -6,7 +6,9 @@
 
 ## 一、落盘时机与位置
 
-- **长期保留的论文**：正文直接写入课题语料 `literature/papers/<group>/<key>/paper.pdf`，一次到位；不存在"先放 Run、以后再提升"的两段式。
+用 `dashbear-literature library list --root W` 查库。课题和独立版共用 W/literature。用 `add` 收录筛选结果，`import --from PATH --dry-run` 预览手动导入。每篇仅一个稳定目录，多次 `--group` 可加入多个普通组。智能组保存筛选条件，推荐需人工选用，另行配置自动规则才写入普通组。原件可外部引用，跨设备用 `library locate` 按摘要重连。
+
+- **长期保留的论文**：已核验正文由收录命令写入 `literature/papers/[<group>/]<key>/paper.pdf`，一次到位；不存在"先放 Run、以后再提升"的两段式。
 - **纯试验、平台测评、工具跑通验证的样本**：写 Run 的 `tmp/`，归档即清理，不进语料。
 - **暂时不确定**：留在 Run 的 `artifacts/`；它不会变成语料，因为语料成员资格只看 `literature/papers/` 下有没有这篇的目录。
 - **已有语料**（文献管理软件、BibTeX、本地 PDF）：视为只读输入，导入记录并引用原路径，不搬迁、不改名用户的文件。
@@ -93,7 +95,9 @@ literature/papers/<group>/<key>/
 
 `report-ai.md` 与 `report-human.md` 按写作者分离，不是流程阶段：只有人工报告时，这篇论文照样在语料里；未通读正文时宁缺毋滥，不为“看起来完整”造假报告。
 
-## 五、下载地址必须自己算清楚
+## 五、低层下载需给出地址
+
+批量收录优先用 `dashbear-literature add` 自动分配路径。以下仅适用于单独调用底层下载。
 
 `literature_download` 的 `outputPath` 是必填项，内核不替你推断地址。长期保留的论文自己拼成：
 
@@ -101,7 +105,7 @@ literature/papers/<group>/<key>/
 <课题工作区>/literature/papers/<group>/<key>/paper.pdf
 ```
 
-key 按 DOI → arXiv 基础 ID → PMID → 标题兜底派生（与 `literature_corpus` 扫描一致）；group 是可选的主题分组。父目录会自动创建，但存到哪里必须由你决定；下载是排他写入、不覆盖已有文件。
+key 按 DOI → arXiv 基础 ID → PMID → 标题兜底派生（与 `literature_corpus` 扫描一致）；group 是可选的实体目录，逻辑分组另存 groups.json。父目录会自动创建，但存到哪里必须由你决定；下载是排他写入、不覆盖已有文件。
 
 试验样本不要写进语料，仍写到 Run 的 `tmp/`。
 

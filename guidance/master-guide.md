@@ -33,7 +33,9 @@
 
 ---
 
-## 二、9 个无状态文献 MCP 工具全景与典型组合
+## 二、文献业务命令与典型组合
+
+先用 `dashbear-literature --help` 发现命令。选定文献后用 `dashbear-literature add --root W --input selected.json` 收录。手头已有的 PDF 或书目用 `import --from 路径`，先加 `--dry-run` 查重。多组关联与智能分组使用 `group` 子命令。
 
 文献台插件将文献检索、引文图扩展与语料只读扫描中**确定性、可重放、失败可枚举的机械动作**固化为 9 个无状态 MCP 工具；调研策略、纳排标准、跨源排序、精读判断与多轮收敛决策留在 Agent 与当前 Run 中。
 

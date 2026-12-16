@@ -22,7 +22,8 @@ import type { FetchLike } from "./literature-sources.js";
 
 const execFileAsync = promisify(execFile);
 
-const defaultWorkerPath = fileURLToPath(
+declare const PACKED_WORKER:string|undefined;
+const defaultWorkerPath = typeof PACKED_WORKER!=="undefined"?"":fileURLToPath(
   new URL("./literature-download-worker.py", import.meta.url),
 );
 
@@ -1061,7 +1062,8 @@ export async function downloadLiteraturePdf(
       return runHttpDownload(targetUrl, resolvedOutput, fetchFn, maxCandidates, timeoutSeconds, useSystemProxy, command.expect);
     }
 
-    const workerPath = runtime.workerPath ?? defaultWorkerPath;
+    let workerPath = runtime.workerPath ?? defaultWorkerPath;
+    let packedDir:string|undefined;
     const pythonExecutable = runtime.pythonExecutable ?? "python";
     const baseProfileRoot = runtime.profileRoot
       ?? path.join(os.tmpdir(), "dashbear-plugin-literature-browser-profile");
@@ -1076,6 +1078,11 @@ export async function downloadLiteraturePdf(
     };
 
     try {
+      if(!workerPath&&typeof PACKED_WORKER!=="undefined"){
+        packedDir=await fs.mkdtemp(path.join(os.tmpdir(),"dashlit-worker-"));
+        workerPath=path.join(packedDir,"download.py");
+        await fs.writeFile(workerPath,PACKED_WORKER,{flag:"wx"});
+      }
       const workerArgs = [
         workerPath,
         "--url", targetUrl,
@@ -1205,6 +1212,7 @@ export async function downloadLiteraturePdf(
         },
       };
     } finally {
+      if(packedDir)await fs.rm(packedDir,{recursive:true,force:true});
       if (useEphemeral || command.cleanupProfile) {
         await cleanupDir(profileDir).catch(() => undefined);
       }

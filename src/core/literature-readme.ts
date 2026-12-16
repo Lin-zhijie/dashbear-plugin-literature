@@ -61,7 +61,7 @@ export function buildLiteratureSnapshotSection(scan: Partial<LiteratureCorpusSca
   lines.push("| 主题 | 轮次 | 类别 | 论文 | 场馆/年份 | 核心要点 | 材料 |");
   lines.push("|---|---|---|---|---|---|---|");
   for (const entry of entries) {
-    const group = escapeCell(entry.group || "未分组");
+    const group = escapeCell((entry.groupNames ? entry.groupNames.join("、") : entry.group) || "未分组");
     const roundNum = entry.provenance?.surveyRound;
     const roundCell = typeof roundNum === "number" && Number.isInteger(roundNum) && roundNum > 0 ? `R${roundNum}` : "—";
     const category = escapeCell((entry.category && CATEGORY_LABELS[entry.category]) || "未分类");
@@ -70,7 +70,7 @@ export function buildLiteratureSnapshotSection(scan: Partial<LiteratureCorpusSca
     const titleCell = link ? `[${title}](${link})` : title;
     const venueYear = escapeCell([entry.keyInfo?.venue, entry.keyInfo?.year].filter(Boolean).join(" ") || "—");
     const summary = escapeCell(entry.summary || "尚无简介");
-    const materials = escapeCell(formatMaterials(entry));
+    const materials = escapeCell(formatMaterials(entry)+(entry.reference ? " · 外部引用" : ""));
     lines.push(`| ${group} | ${roundCell} | ${category} | ${titleCell} | ${venueYear} | ${summary} | ${materials} |`);
   }
   return lines.join("\n");
@@ -103,7 +103,8 @@ function defaultLiteratureReadmeTemplate(snapshotSection: string): string {
     "- **成员资格只看位置**：`papers/` 下有没有这篇的目录；没有登记表，也没有\"待提升\"之类的状态。",
     "- **key 稳定**：DOI 优先，其次 arXiv 基础 ID，再次 PMID，最后标题兜底；一经写入不改名，分组之间移动也不改。",
     "- **内容与事实分离**：名称、类别、关键信息、简介来自 `record.json`；文件存在性、字节数、哈希、核验状态与缺失项由扫描推导。",
-    "- **地址必须自己给**：`literature_download` 的 `outputPath` 是必填项，按 `literature/papers/<group>/<key>/paper.pdf` 写。",
+    "- **收录** 用 `dashbear-literature add` 或 `import` 自动分配位置。低层 `literature_download` 仍需指定 `outputPath`，不得覆盖已有文件。",
+    "- **分组** 在 `groups.json` 中保存普通组成员和智能规则。一篇可属多组，改组不搬目录。外部引用可用 `library locate` 重新定位。",
     "- **类别只取一个主值**：foundational（奠基）、survey（综述）、mainstream（主流）、frontier（前沿）、baseline（基线）、counter（反证）、background（背景）。",
     "- **阅读进度不存字段**：有没有 AI 报告、人工报告，看文件在不在。",
     "- **正文不进 git**：`papers/**/*.pdf` 与 `qa-failed/` 建议纳入 `.gitignore`；记录、报告与领域简报可进版本库。",

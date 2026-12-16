@@ -138,9 +138,11 @@ export class LiteratureService {
       ...(command.group === undefined ? {} : { group: command.group }),
       ...(command.round === undefined ? {} : { round: command.round }),
     });
-    const unreadWithPdf = scan.entries.filter(entry => entry.files.pdf && !entry.files.aiReport).length;
-    const readingHint = unreadWithPdf > 0
-      ? `当前有 ${unreadWithPdf} 篇已下载正文 PDF 尚未生成 report-ai.md；精读论文时请通读正文后落盘写入对应目录的 report-ai.md（勿只口头总结，详规见 literature_get_guidance(entryId="gent_lit_corpus_practice")）。`
+    const unread = scan.entries.filter(entry => entry.files.pdf && !entry.files.aiReport);
+    const ready = unread.filter(e=>e.facts.identityStatus==="verified").length;
+    const readingHint = scan.entries.length
+      ? "当前结果中，"+(unread.length-ready)+" 篇正文应先核对身份，"+ready+" 篇已核验可精读，"+
+        scan.counts.withAiReport+' 篇已有 AI 报告。'+(ready?'精读规范见 literature_get_guidance(entryId="gent_lit_corpus_practice")。':"")
       : undefined;
 
     trace.step("literature_corpus", {

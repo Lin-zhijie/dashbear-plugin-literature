@@ -32,6 +32,7 @@ function toPluginManifest(registration: RegistrationManifest): PluginManifest {
     layer1: registration.layer1,
     standaloneCommand: registration.standalone?.commandHint ?? `node ${registration.standalone?.cliEntry ?? "dist/standalone/cli.js"}`,
   };
+  if(registration.cli)manifest.cli=registration.cli;
   if (registration.ui) manifest.ui = registration.ui;
   if (registration.standalone) manifest.standalone = registration.standalone;
   if (registration.overview) manifest.overview = registration.overview;

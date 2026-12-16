@@ -1,0 +1,314 @@
+import { randomUUID } from "node:crypto";
+import { z } from "zod";
+import type {
+  LiteratureCorpusEntry as Paper,
+  LiteratureCorpusScan as Scan,
+} from "../domain/literature-corpus.js";
+import { atomic, digest, json, readOptional, within } from "./storage.js";
+
+const condition = z
+  .strictObject({
+    inGroup: z.string().optional(),
+    hasPdf: z.boolean().optional(),
+    hasAiReport: z.boolean().optional(),
+    hasHumanReport: z.boolean().optional(),
+    identity: z.string().optional(),
+    keyword: z.string().trim().min(1).optional(),
+    category: z.string().optional(),
+    round: z.number().int().positive().optional(),
+    yearFrom: z.number().int().optional(),
+    recentYears: z.number().int().positive().optional(),
+  })
+  .refine((o) => Object.keys(o).length > 0, "筛选条件不能为空");
+const rule = z.array(condition).min(1);
+const fields = {
+  id: z.string().min(1),
+  name: z.string().trim().min(1).max(128),
+  parentId: z.string().optional(),
+};
+const group = z.discriminatedUnion("kind", [
+  z.object({
+    ...fields,
+    kind: z.literal("manual"),
+    members: z.array(z.string()),
+    aliases: z.array(z.string()).default([]),
+    auto: rule.optional(),
+  }),
+  z.object({ ...fields, kind: z.literal("smart"), all: rule }),
+]);
+const book = z.object({ schemaVersion: z.literal(1), groups: z.array(group) });
+export type Group = z.infer<typeof group>;
+export const groupEdit = z.object({
+  action: z.enum([
+    "create",
+    "rename",
+    "move",
+    "add",
+    "remove",
+    "delete",
+    "update",
+  ]),
+  id: z.string().optional(),
+  name: fields.name.optional(),
+  parent: z.string().optional(),
+  keys: z.array(z.string()).default([]),
+  aliases: z.array(z.string()).optional(),
+  all: rule.optional(),
+  auto: rule.nullable().optional(),
+});
+export function findGroup(groups: Group[], token: string) {
+  const g =
+    groups.find((g) => g.id === token) ?? groups.find((g) => g.name === token);
+  if (!g) throw new Error("未找到组 " + token);
+  return g;
+}
+function validate(groups: Group[]) {
+  const names = new Set<string>(),
+    ids = new Set<string>();
+  for (const g of groups) {
+    const name = g.name.toLowerCase();
+    if (g.id === "ungrouped" || name === "ungrouped" || name === "未分组")
+      throw new Error("未分组为内置筛选");
+    if (names.has(name) || ids.has(g.id)) throw new Error("分组重复 " + g.name);
+    names.add(name);
+    ids.add(g.id);
+    const seen = new Set([g.id]);
+    let cursor: Group = g;
+    while (cursor.parentId) {
+      cursor = findGroup(groups, cursor.parentId);
+      if (cursor.kind !== "manual" || seen.has(cursor.id))
+        throw new Error("不能循环嵌套或在智能组下创建子组");
+      seen.add(cursor.id);
+    }
+  }
+}
+export async function loadGroups(root: string, scan: Scan) {
+  const target = await within(root, "literature", "groups.json");
+  const raw = await readOptional(target);
+  const groups: Group[] =
+    raw === null
+      ? scan.groups.map(({ name }) => ({
+          id: "folder-" + digest(name).slice(0, 12),
+          name,
+          kind: "manual",
+          aliases: [],
+          members: scan.entries
+            .filter((e) => e.group === name)
+            .map((e) => e.key),
+        }))
+      : book.parse(JSON.parse(raw)).groups;
+  validate(groups);
+  return {
+    groups,
+    async save() {
+      validate(groups);
+      const next = json(book.parse({ schemaVersion: 1, groups }));
+      if (raw !== null && raw !== next) {
+        const backup = await within(root, "literature", "groups.previous.json");
+        await atomic(backup, raw, await readOptional(backup));
+      }
+      await atomic(target, next, raw);
+    },
+  };
+}
+export function editGroups(groups: Group[], entries: Paper[], input: unknown) {
+  const cmd = groupEdit.parse(input);
+  const parent = cmd.parent ? findGroup(groups, cmd.parent).id : undefined;
+  if (cmd.action === "create") {
+    const common = {
+      id: randomUUID(),
+      name: fields.name.parse(cmd.name),
+      parentId: parent,
+    };
+    const g = group.parse(
+      cmd.all
+        ? { ...common, kind: "smart", all: cmd.all }
+        : {
+            ...common,
+            kind: "manual",
+            members: [],
+            aliases: cmd.aliases,
+            auto: cmd.auto ?? undefined,
+          },
+    );
+    groups.push(g);
+    validate(groups);
+    return g;
+  }
+  const g = findGroup(groups, cmd.id ?? "");
+  switch (cmd.action) {
+    case "delete":
+      groups.splice(groups.indexOf(g), 1);
+      for (const child of groups)
+        if (child.parentId === g.id) child.parentId = g.parentId;
+      break;
+    case "rename":
+      g.name = fields.name.parse(cmd.name);
+      break;
+    case "move":
+      g.parentId = parent;
+      break;
+    case "update":
+      if (g.kind === "smart") g.all = rule.parse(cmd.all);
+      else {
+        if (cmd.aliases) g.aliases = cmd.aliases;
+        if (cmd.auto !== undefined) g.auto = cmd.auto ?? undefined;
+      }
+      break;
+    default: {
+      if (g.kind !== "manual" || !cmd.keys.length)
+        throw new Error("请选择论文和普通组");
+      const members = new Set(g.members),
+        valid = new Set(entries.map((e) => e.key));
+      for (const k of cmd.keys) {
+        if (cmd.action === "add" && !valid.has(k))
+          throw new Error("未知论文 " + k);
+        if (cmd.action === "add") members.add(k);
+        else members.delete(k);
+      }
+      g.members = [...members];
+    }
+  }
+  validate(groups);
+  return g;
+}
+function keywords(p: Paper) {
+  return [p.name, p.summary, p.group, ...p.keyInfo.keywords]
+    .filter(Boolean)
+    .join(" ")
+    .toLowerCase();
+}
+function matches(
+  p: Paper,
+  conditions: z.infer<typeof rule>,
+  sets: Map<string, Set<string>>,
+) {
+  return conditions.every(
+    (c) =>
+      (c.inGroup === undefined || sets.get(c.inGroup)?.has(p.key)) &&
+      (c.hasPdf === undefined || p.files.pdf === c.hasPdf) &&
+      (c.hasAiReport === undefined || p.files.aiReport === c.hasAiReport) &&
+      (c.hasHumanReport === undefined ||
+        p.files.humanReport === c.hasHumanReport) &&
+      (!c.identity || p.facts.identityStatus === c.identity) &&
+      (!c.keyword || keywords(p).includes(c.keyword.toLowerCase())) &&
+      (!c.category || p.category === c.category) &&
+      (!c.round || p.provenance.surveyRound === c.round) &&
+      (!c.yearFrom || (p.keyInfo.year ?? 0) >= c.yearFrom) &&
+      (!c.recentYears ||
+        (p.keyInfo.year ?? 0) > new Date().getFullYear() - c.recentYears),
+  );
+}
+export function evaluate(groups: Group[], entries: Paper[], children = true) {
+  const valid = new Set(entries.map((p) => p.key)),
+    sets = new Map<string, Set<string>>();
+  const loose = new Set(valid),
+    warnings: string[] = [];
+  for (const g of groups)
+    if (g.kind === "manual") {
+      const keys = new Set<string>();
+      sets.set(g.id, keys);
+      for (const k of g.members) {
+        if (!valid.has(k)) warnings.push(g.name + " 缺少 " + k);
+        else {
+          keys.add(k);
+          loose.delete(k);
+        }
+      }
+    }
+  if (children)
+    for (const g of groups)
+      if (g.kind === "manual") {
+        let cursor: Group = g;
+        while (cursor.parentId) {
+          const parent = findGroup(groups, cursor.parentId);
+          for (const k of sets.get(g.id)!) sets.get(parent.id)!.add(k);
+          cursor = parent;
+        }
+      }
+  const smart = new Map<string, Set<string>>();
+  for (const g of groups) {
+    const rules = g.kind === "smart" ? g.all : g.auto;
+    if (rules?.some((c) => c.inGroup && !sets.has(c.inGroup)))
+      warnings.push(g.name + " 引用的普通组不存在");
+    if (g.kind === "smart")
+      smart.set(
+        g.id,
+        new Set(
+          entries.filter((p) => matches(p, g.all, sets)).map((p) => p.key),
+        ),
+      );
+  }
+  for (const [id, keys] of smart) sets.set(id, keys);
+  sets.set("ungrouped", loose);
+  return { sets, warnings };
+}
+
+export function assign(
+  groups: Group[],
+  entries: Paper[],
+  keys: string[],
+  selected: string[],
+  auto: boolean,
+) {
+  const changes: string[] = [];
+  const choices = selected.map((id) => findGroup(groups, id));
+  if (auto) {
+    const manual = groups.filter((g) => g.kind === "manual");
+    const { sets } = evaluate(manual, entries);
+    for (const g of manual)
+      if (
+        g.auto &&
+        entries.some((p) => keys.includes(p.key) && matches(p, g.auto!, sets))
+      )
+        choices.push(g);
+  }
+  for (const g of choices) {
+    if (g.kind !== "manual") throw new Error("智能组由规则计算，不能手工加入");
+    for (const key of keys)
+      if (!g.members.includes(key)) {
+        g.members.push(key);
+        changes.push(g.id);
+      }
+  }
+  return changes;
+}
+export function suggest(
+  groups: Group[],
+  items: Array<{
+    title?: string | null;
+    summary?: string | null;
+    keywords?: string[];
+    folder?: string;
+  }>,
+) {
+  const topics = new Map<string, number>();
+  const suggestions = items.map((p, index) => {
+    const words = [
+      ...new Set(
+        (p.keywords ?? []).map((s) => s.trim().toLowerCase()).filter(Boolean),
+      ),
+    ];
+    for (const w of words) topics.set(w, (topics.get(w) ?? 0) + 1);
+    const text = [p.title, p.summary, p.folder, ...words]
+      .join(" ")
+      .toLowerCase();
+    const candidates = groups.flatMap((g) => {
+      if (g.kind !== "manual") return [];
+      const reasons = [g.name, ...g.aliases].filter(
+        (w) => w.trim() && text.includes(w.trim().toLowerCase()),
+      );
+      return reasons.length ? [{ id: g.id, name: g.name, reasons }] : [];
+    });
+    return { index, candidates };
+  });
+  const proposals = [...topics]
+    .filter(
+      ([w, count]) =>
+        count >= 2 && !groups.some((g) => g.name.toLowerCase() === w),
+    )
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 8)
+    .map(([name, count]) => ({ name, count }));
+  return { suggestions, proposals };
+}

@@ -1,151 +1,129 @@
-# DashBear 文献台插件（`dashbear-plugin-literature`）
+# DashBear Literature · 文献台
 
-DashBear 科研内核的「文献台」能力域插件，**独立仓库、独立构建、独立运行**。
+**从一个研究问题出发，检索论文、在校园网自动下载可访问的全文、对照原文精读，再把多篇论文整理成一份领域简报。**
 
-| 项 | 值 |
-|---|---|
-| 插件 ID | `literature`（稳定技术 ID） |
-| 展示名 | 文献台 |
-| 独立小核名 | 文献台 |
-| 宿主入口 | `dist/dashbear-entry.js`（导出 `createDashBearPlugin`） |
-| 独立小核 CLI | `dist/standalone/cli.js` |
-| 前端产物 | `dist-ui/index.html`（独立主页与 iframe 嵌入共用同一份） |
-| 工作区资产目录 | `<课题工作区>/literature/` |
+文献台是一款本地文献管理工具。你可以在图形界面中整理资料、读论文、写笔记，也可以让 AI 按内置检索策略扩展文献、核对证据、生成报告。论文与阅读成果保存在项目文件夹中，下一轮调研可以直接接着做。
 
-本仓库**物理自包含**：自带 `package.json`、依赖、构建产物与注册清单，**不属于任何宿主 npm workspace**，**零 `@dashbear/*` 依赖**，可整体剪切到任意目录独立运行。
+**推荐作为 [DashBear Research](https://github.com/Lin-zhijie/dashbear-research) 的插件使用。** 文献台管理当前课题的论文和简报，DashBear 记录每轮的筛选依据、任务报告与下一步计划。换会话或换 AI 客户端后，可以沿用同一份研究记录。
 
-## 1. 作为插件被内核加载（「添加路径」）
+也支持[独立运行](#独立运行)。两种方式共用 `literature/` 目录，无需重复导入。
 
-内核的插件发现逻辑见宿主仓库的 `shared/plugin-discovery.cjs`（dashbear-research）：插件**不再来自固定的 `plugins/` 目录**，而是由内核配置里的 `plugins.paths` 显式声明。
+[安装插件](#作为-dashbear-插件使用) · [检索策略](#按研究问题设计检索策略) · [校园网下载](#在校园网自动下载全文) · [管理界面](#用管理界面整理文献) · [精读与简报](#从单篇精读到领域简报) · [命令行指南](docs/CLI.md)
 
-1. **只认显式路径**：内核配置 `config.json` → `plugins: { "enabled"?: string[], "paths"?: string[] }`；相对路径按**配置文件所在目录**解析为绝对路径，内核与桌面同一语义。
-2. **每条路径的语义**：该路径自身含 `dashbear-plugin.json` → 视为一个插件；否则扫描它的**一级子目录**，每个含清单的子目录算一个插件。
-3. **动态 `import()` 清单里的 `entry`**（相对插件根目录），要求导出 `createDashBearPlugin(options?)`；路径不存在、清单非法、入口未编译或 id 重复**只记录诊断，不阻塞内核启动与其它插件**。
-4. **未配置任何路径** → 主干零插件，只暴露 34 个核心 `research_*` 工具。
+![文献台整体列表，按轮次和角色展示论文、核心要点及 PDF、AI 精读和人工笔记的收录情况](docs/images/catalog.png)
 
-因为本仓库的**仓库根目录就是插件根目录**（根目录直接放 `dashbear-plugin.json`），添加方式就是把这个绝对路径交给内核：
+*文献台实拍，书目为虚构示例。两轮调研共收录 6 篇论文，其中 4 篇已有 PDF，点击「待下载论文」即可找到其余 2 篇。*
 
-### 方式 A：在管理台设置页的「插件发现路径」卡片里添加（推荐）
+## 作为 DashBear 插件使用
 
-添加本仓库的绝对路径，桌面侧会立即重扫并刷新插件清单。
+安装脚本支持 **Windows 和 Linux**。推荐使用 Node.js 24 和 npm。首次安装需要联网下载依赖。
 
-### 方式 B：直接改内核配置
+1. 按 [DashBear 安装指南](https://github.com/Lin-zhijie/dashbear-research/blob/main/docs/手动安装.md) 启动工作台。已有 DashBear 的用户直接进入下一步。
+2. 下载并解压本仓库，或用 Git 获取源码。将插件放在一个长期保留的位置。
 
-```json
-{
-  "plugins": {
-    "paths": ["D:/workspace/AI-Research/dashbear-plugin-literature"]
-  }
-}
+   ```sh
+   git clone https://github.com/Lin-zhijie/dashbear-plugin-literature.git
+   ```
+
+3. 打开 DashBear 的 **插件管理 → 安装并添加插件**，选择包含 [dashbear-plugin.json](dashbear-plugin.json) 的插件目录。工作台会自动运行[安装脚本](scripts/setup.mjs)，构建界面并安装本机命令。
+4. 打开已有课题，或在 **全部课题 → 新建课题** 选择研究项目文件夹。进入课题的 **文献台**，开始收录论文。
+
+插件目录存放程序，课题目录存放论文。移除插件挂载后，文献库和已安装的独立启动入口都会保留。
+
+## 独立运行
+
+无需安装 DashBear。获取本仓库后，在插件目录运行下面两条命令。已经通过 DashBear 安装过插件时，只需运行第二条。
+
+```sh
+npm run setup
+npm run desktop
 ```
 
-写入配置后**桌面侧立即重扫**；内核的 MCP 工具面只在进程启动时装配一次，因此**需要重启内核**，新插件才会出现在工具列表里。
+Windows 也可以依次双击 [install.cmd](install.cmd) 和 [start.cmd](start.cmd)。安装后可从桌面或开始菜单打开 **DashBear Literature**。
 
-> 旧的 `<projectRoot>/plugins` 默认目录与环境变量 `DASHBEAR_PLUGINS_DIR` 已不再支持，请改用 `plugins.paths`。
+浏览器会打开本机页面，默认地址为 [127.0.0.1:37631](http://127.0.0.1:37631/)。第一次收录前，点击左上角的工作目录，输入研究项目文件夹路径并点击「添加」。要打开已有库，请选择**包含 `literature/` 的上一级目录**。
 
-### 加载后内核会做什么
+关闭网页后本机服务仍在运行。在启动终端按 `Ctrl+C` 可停止服务。指定目录、修改端口和更新命令的方法见[安装与维护](docs/CLI.md#安装与维护)。
 
-- 注册第一层发现指引（清单里的 `layer1`）与 10 个 `literature_*` MCP 工具；
-- 在侧栏以 `iframe` 方式渲染插件自带前端（`ui.mode = "iframe"`，加载 `dist-ui/index.html`）；
-- 在课题概览挂载 `overview.summary` 扩展点；
-- 「连接与设置」面板可一键把独立小核的 MCP 端点登记到 Codex / DeepSeek Harness / MiniMax Code / Antigravity。
+## 按研究问题设计检索策略
 
-## 2. 独立构建
+假设你想知道「街道树荫能否改善行人的热舒适」。只搜“树荫降温”很容易把地表温度、气温和人的体感混在一起。文献台的[检索策略](guidance/master-guide.md)会引导 AI 从已有资料出发，沿不同术语和引用关系逐轮补充证据。
 
-```bash
-npm install
-npm run build
+| 调研阶段 | 文献台和 AI 可以做什么 | 解决的问题 |
+| --- | --- | --- |
+| 确定范围 | 先查本地库，再选几篇综述或代表作，提取同义词、缩写、指标和纳入标准 | 找到领域常用的说法，避免重复收录 |
+| 多源检索 | 按需组合 OpenAlex、Crossref、Semantic Scholar、PubMed、arXiv，保留来源及检索异常 | 补充单一数据库的覆盖缺口，区分无结果与请求失败 |
+| 沿引用扩展 | 向后查参考文献，向前找施引论文，比较多篇代表作共同引用的工作 | 找到经典方法、后续改进和只靠关键词容易漏掉的基线 |
+| 筛选与查重 | 规范书目，核对 DOI、PMID、arXiv 编号和题名，标出潜在重复及冲突 | 区分同名论文、预印本和正式版本，减少误合并 |
+| 下一轮补查 | 根据精读结果补找竞争路线、反面证据和未覆盖的评测条件 | 看清哪些结论有证据，哪些仍需验证 |
+
+内置[计算机](guidance/dir-cs.md)、[集成电路](guidance/dir-ic.md)、[网络通信](guidance/dir-netcomm.md)和[神经网络](guidance/dir-neural-networks.md)方向的会议、期刊与评估要点。其他领域也可以使用通用检索与引文分析工具。
+
+## 在校园网自动下载全文
+
+**学校已订阅相应资源，且出版平台能通过校内 IP 识别访问权限时，文献台可以利用校园网权限自动下载 PDF。** 公开可访问的全文也可以直接收录。
+
+1. 在有访问权限的网络下打开 **＋ 收录论文 → 在线收录**。粘贴 DOI、arXiv 编号、PMID 或原文链接，每行一篇。
+2. 点击 **预览查重**，确认哪些论文需要新增、哪些已有记录可以复用，再执行收录。文献台会尝试解析原文页、寻找 PDF 并下载。默认直连，浏览器下载引擎可处理需要点击下载按钮的页面。
+3. 查看逐篇结果。文献台会结合可用的标识、标题和作者信息核对下载内容。身份不符或证据不足的候选文件放在 `literature/qa-failed/`，便于人工检查，已有正文不会被覆盖。
+4. 点击 **待下载论文**，按组或轮次查看剩余条目。需要登录或人工验证时，从原文链接前往来源网站，完成授权后导入 PDF。刷新清单即可查看剩余数量。
+
+学校订阅范围、网络出口和网站验证方式都会影响下载结果。文献台不会绕过验证码或付费墙。自动收录使用独立的临时浏览器环境，日常浏览器里的登录状态不会自动带入。详见[下载环境与代理](docs/CLI.md#下载环境与代理)和[出版平台样本记录](guidance/platform-observations.md)。
+
+## 用管理界面整理文献
+
+| 界面入口 | 用法与用途 |
+| --- | --- |
+| **整体列表** | 用标题、作者、关键词、DOI 或 arXiv 编号搜索。按轮次、年份、角色和材料筛选，快速区分奠基工作、综述、主流、前沿、基线、反证与背景材料。 |
+| **分门别类** | 按角色、主题目录、年份或调研轮次浏览。选中论文即可查看书目、PDF、AI 精读和人工笔记。 |
+| **收录论文** | 支持批量在线收录、拖入 PDF、BibTeX、RIS、JSON、JSONL 或读取 `literature/inbox/` 收件箱。已有本地资料可以复制进库，也可通过收件箱或 CLI 引用原件。 |
+| **管理分组** | 一篇论文可同时加入多个普通组，支持父子组、关键词推荐和交集筛选。智能组按条件自动更新，例如「待精读」「近三年综述」。改组无需移动 PDF。 |
+| **待下载论文** | 查看尚无本地 PDF 且未登记外部引用的论文，直接打开原文或论文目录。外部原件移位时可以[重新定位](docs/CLI.md#导入与迁移)。 |
+| **语料总览** | 查看或刷新 Markdown 索引，方便在项目目录里直接浏览库中已有的资料。 |
+| **领域简报** | 新建、阅读、编辑或在外部打开跨论文的综述和对比表，供组会、开题和下一轮调研使用。 |
+
+写作时可用命令行把选定的规范书目导出为 **BibTeX、RIS、NBIB 或 ENW**，并核对导出前后的记录数。[查看检索与导出示例](docs/CLI.md#检索筛选与导出)
+
+## 从单篇精读到领域简报
+
+**精读一篇论文。** 让 AI 通读正文，按[精读指南](guidance/corpus-practice.md)梳理研究动机、方法、实验条件、关键数据、对照基线、局限和待查问题。打开论文后点击 **PDF 对照**，就能逐项核对原文图表。只读过摘要的论文保留简短介绍，完整精读报告单独写入 `report-ai.md`。你在界面中编辑的 `report-human.md` 留给自己，指引要求 AI 只读。
+
+**生成一份领域简报。** 让 AI 综合多篇论文，按可比的条件制作路线对照表，列出分歧、证据不足之处和下一轮该找的资料。简报保存为 `literature/briefings/*.md`。也可以点击 **领域简报 → 新建简报** 手动起草或修改。
+
+![领域简报界面，按测量对象对照三类证据，列出阅读进度和下一轮需要补查的问题](docs/images/briefing.png)
+
+*虚构简报示例。将地表温度、行人高度气温和人体热舒适分开比较，尚未下载的论文只列为待查线索。*
+
+## 让 AI 接手
+
+在 DashBear [接入 AI 客户端](https://github.com/Lin-zhijie/dashbear-research/blob/main/docs/管理台.md#ai-客户端接入)后，可以把下面的任务直接发到课题会话。独立使用时，能在本机运行命令的 AI 也可以通过 `dashbear-literature` 访问文献库。检索策略、工具和管理界面由文献台提供，精读与简报生成由你使用的 AI 客户端完成。
+
+**第一轮调研**
+
+> 先查本地文献库，再围绕「街道树荫能否改善行人的热舒适」设计中英文检索式。找出代表性综述和相互矛盾的研究，沿参考文献和后续引用扩展。列出筛选依据和来源，优先收录与问题直接相关的论文。
+
+**补齐全文并生成简报**
+
+> 查看待下载论文，利用当前校园网下载有访问权限的全文。需要人工验证的条目请列出原文链接。精读已核验的核心论文，按测量指标、对照条件、结论和局限做一张表，标出每项结论的论文来源。将简报写入 literature/briefings/street-shade.md，列出下一轮还缺的证据。
+
+AI 和页面读取同一份文献库。在**研究项目根目录**运行以下命令，可以查看第二轮待下载论文、上次检查状态和目标路径。去掉 `--round 2` 可查看所有轮次。
+
+```sh
+dashbear-literature library list --root . --round 2 --pending-downloads --json
 ```
 
-构建产物：
+## 文件保存在哪里
 
-| 路径 | 说明 |
-|---|---|
-| `dist/dashbear-entry.js` | 宿主入口，导出 `createDashBearPlugin` |
-| `dist/standalone/cli.js` | 独立小核 CLI 入口 |
-| `dist-ui/index.html` | 前端入口（独立主页 + iframe 嵌入） |
+| 项目目录下的路径 | 内容 |
+| --- | --- |
+| `literature/papers/[分组目录/]<论文键>/` | 书目与核验记录 `record.json`、可选的 `paper.pdf`、AI 报告和人工笔记 |
+| `literature/groups.json` | 分组关系与智能分组规则 |
+| `literature/briefings/` | 跨论文的领域简报 |
+| `literature/README.md` | 可从文献库重新生成的索引 |
 
-分步脚本：`npm run build:server`（仅后端 `tsc` + 资源拷贝）、`npm run build:ui`（仅前端 `vite build`）、`npm run dev`（`tsx` 直跑 CLI）。
+备份时保留整个 `literature/`，采用外部引用的 PDF 还需单独备份原件。在线检索和下载会访问对应的数据源。使用外部 AI 时，请根据客户端和模型服务的设置检查哪些材料会被发送。
 
-> 构建提示：仓库使用 TypeScript 7，`tsconfig.json` 里显式声明了 `"types": ["node]"`（TS7 不再自动引入 `@types/*`）。`undici` 是**可选**运行时依赖（仅系统代理下载时按需加载，失败自动回退原生 `fetch`），其类型面在 `src/types/undici.d.ts` 中声明。
+## 更多资料
 
-## 3. 独立运行
-
-```bash
-npm run build
-node dist/standalone/cli.js --root <工作目录> --port 37631 --open
-```
-
-或 `npm start`（等价于 `node dist/standalone/cli.js`）。
-
-| 参数 | 说明 |
-|---|---|
-| `--root <dir>` | 默认工作目录（扫描文献语料的根） |
-| `--port <n>` | 监听端口，默认 `37631` |
-| `--config <file>` | 配置文件路径 |
-| `--open` | 启动后自动打开浏览器 |
-
-服务同时提供：
-
-- **MCP 端点** `http://127.0.0.1:<port>/mcp`（Streamable HTTP，Bearer Token 保护），服务名 `dashbear-plugin-literature`；
-- **独立主页** `http://127.0.0.1:<port>/`（即 `dist-ui/`）；
-- **本地管理 API** `/api/state`、`/api/clients*`、`/api/workspaces/*`、`/api/bridge/*`。
-
-### 环境变量
-
-| 变量 | 说明 |
-|---|---|
-| `DASHBEAR_LITERATURE_KERNEL_TOKEN` | MCP Bearer Token（登记到各 AI 客户端时使用） |
-| `DASHBEAR_LITERATURE_CONFIG` | 配置文件路径 |
-| `DASHBEAR_LITERATURE_CROSSREF_MAILTO` | Crossref / OpenAlex polite pool 联系邮箱 |
-| `DASHBEAR_LITERATURE_CODEX_EXE` | Codex CLI 可执行文件路径 |
-| `DASHBEAR_LITERATURE_MCODE_MCP_CONFIG` | MiniMax Code 的 `mcp.json` 路径 |
-| `DASHBEAR_LITERATURE_ANTIGRAVITY_MCP_CONFIG` | Antigravity 的 `mcp_config.json` 路径 |
-| `DASHBEAR_LITERATURE_DSH_HOME` | DeepSeek Harness 主目录 |
-| `DASHBEAR_LITERATURE_SKIP_USER_ENV` | 设为 `1` 时不写用户级环境变量 |
-
-## 4. 目录结构
-
-```text
-dashbear-plugin-literature/
-├── dashbear-plugin.json        # 唯一的 DashBear 注册清单（id: literature）
-├── package.json                # 独立依赖（零宿主内核包）
-├── index.html                  # 前端入口 HTML（Vite root）
-├── vite.config.ts              # 前端构建配置（outDir: dist-ui）
-├── tsconfig.json               # 后端构建配置（rootDir: src, outDir: dist）
-├── src/
-│   ├── dashbear-entry.ts       # 宿主入口胶水层：读清单 → 装配插件
-│   ├── plugin.ts               # 插件装配（注册 MCP 工具 / 引导快照 / 桥接动作）
-│   ├── manifest.ts             # 独立小核自用的内置清单快照
-│   ├── mcp/literature-tools.ts # 10 个 literature_* 工具定义
-│   ├── application/            # 应用服务层
-│   ├── domain/                 # 领域模型（canonical record 等）
-│   ├── core/                   # 检索 / 引文 / 下载 / 导出 / 语料扫描
-│   ├── guidance/               # 引导正文与内置经验索引
-│   ├── bridge/                 # 前端桥动作分发
-│   ├── standalone/             # 独立小核：CLI / HTTP 服务 / 客户端登记
-│   └── ui/                     # React 前端（独立主页 + iframe 嵌入共用）
-├── guidance/                   # 内置经验正文（Markdown，随构建拷贝到 dist/guidance）
-├── scripts/copy-assets.mjs     # 构建期资源拷贝
-├── dist/                       # 后端构建产物
-└── dist-ui/                    # 前端构建产物
-```
-
-运行时目录（不入库）：`runs/`（Run 记录）、`.dashbear/`（内核登记）、`literature/`（本仓库自带的语料样本）。
-
-## 5. 工具清单（10 个）
-
-| 工具 | 能力 |
-|---|---|
-| `literature_get_guidance` | 四层经验入口：bootstrap / 分类 / 单条经验正文 |
-| `literature_corpus` | 只读扫描 `<课题工作区>/literature/papers/**` 语料 |
-| `literature_search` | 单源关键词检索（PubMed / arXiv / Crossref / OpenAlex / Semantic Scholar） |
-| `literature_citations` | 前后向引文图扩展与多锚点共引 |
-| `literature_resolve` | DOI / arXiv / PMID 标识解析与取证 |
-| `literature_normalize` | 多来源原始记录 → 统一 canonical record |
-| `literature_audit` | 记录校验与保守去重报告 |
-| `literature_download` | 论文正文 PDF 下载与落地页预检 |
-| `literature_verify_pdf` | 已下载 PDF 的论文身份核验 |
-| `literature_export` | 导出 BibTeX / RIS / NBIB / ENW 引用文件 |
-
-工具名一经发布不再更名；涉及文献调研、下载或精读时，先调用 `literature_get_guidance(category="bootstrap")` 获取完整工作哲学与目录约定。
+- [命令行指南](docs/CLI.md) · [故障排查与开发](docs/CLI.md#故障排查与开发)
+- [DashBear Research](https://github.com/Lin-zhijie/dashbear-research) · [插件接入说明](https://github.com/Lin-zhijie/dashbear-research/blob/main/docs/插件CLI.md)

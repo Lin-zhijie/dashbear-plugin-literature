@@ -149,6 +149,7 @@ export const LiteratureEmbeddedRoot: React.FC = () => {
   return (
     <div className="literature-embedded-root">
       <LiteratureWorkspace
+        key={bridge.scope.scopeId}
         bridge={bridge}
         navigationRequest={navRequest}
         onNavigate={handleNavigate}

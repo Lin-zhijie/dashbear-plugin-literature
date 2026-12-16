@@ -1,10 +1,12 @@
 import { promises as fs } from "node:fs";
+import {libraryAction} from "./library.js";
+import {locked} from "../library/storage.js";
+import {syncSnapshot} from "../library/catalog.js";
 import path from "node:path";
 import { PluginError, type PluginMode, type WorkspaceScope } from "../types/plugin-contract.js";
 import { assertInside } from "../core/filesystem.js";
 import { scanLiteratureBriefings } from "../core/literature-briefings.js";
 import { scanLiteratureCorpus } from "../core/literature-corpus.js";
-import { syncLiteratureReadmeContent } from "../core/literature-readme.js";
 import { checkLiteratureRuntime } from "../core/runtime-check.js";
 import { LiteratureGuidanceProvider } from "../guidance/literature-guidance.js";
 
@@ -31,6 +33,7 @@ export async function handleLiteratureBridgeAction(
     ? (payload as Record<string, unknown>)
     : {};
 
+  if(action.startsWith("library.")) return libraryAction(scope,action,input);
   switch (action) {
     case "corpus.scan": {
       const scan = await scanLiteratureCorpus(scope.workspaceRoot, {
@@ -77,24 +80,7 @@ export async function handleLiteratureBridgeAction(
       }
     }
 
-    case "readme.sync": {
-      const scan = await scanLiteratureCorpus(scope.workspaceRoot);
-      const target = literatureInside(scope.workspaceRoot, "README.md");
-      const existing = await fs.readFile(target, "utf8").catch(error => {
-        if ((error as NodeJS.ErrnoException).code === "ENOENT") return "";
-        throw error;
-      });
-      const nextContent = syncLiteratureReadmeContent(existing, scan);
-      await fs.mkdir(path.dirname(target), { recursive: true });
-      await fs.writeFile(target, nextContent, "utf8");
-      return {
-        saved: true,
-        content: nextContent,
-        entries: scan.counts.entries,
-        relativePath: "literature/README.md",
-      };
-    }
-
+    case "readme.sync": return locked(scope.workspaceRoot,()=>syncSnapshot(scope.workspaceRoot));
     case "guidance.snapshot": {
       return new LiteratureGuidanceProvider().snapshot(mode);
     }

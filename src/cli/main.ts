@@ -1,0 +1,609 @@
+#!/usr/bin/env node
+import fs from "node:fs/promises";
+import path from "node:path";
+import { randomUUID } from "node:crypto";
+import { z } from "zod";
+import { literatureOperations } from "../mcp/literature-tools.js";
+import { LiteratureService } from "../application/literature-service.js";
+import { defaultLiteratureConfigPath } from "../standalone/config.js";
+import { LITERATURE_MANIFEST } from "../manifest.js";
+import { cliText, guideForCli } from "../application/surface.js";
+import {
+  catalog,
+  locate,
+  mutateGroup,
+  recordAt,
+  selectGroups,
+  syncSnapshot,
+} from "../library/catalog.js";
+import { ingest, options } from "../library/ingest.js";
+import { downloadProgress, isPendingDownload } from "../library/downloads.js";
+import { groupEdit, suggest } from "../library/groups.js";
+import {
+  itemSchema,
+  itemsOf,
+  normalizeItem,
+  resolveReference,
+  sources,
+  type Source,
+} from "../library/import.js";
+import { locked, readOptional } from "../library/storage.js";
+import { normalizeDoi } from "../domain/literature.js";
+
+import {
+  catalogFor,
+  helpFor,
+  commandName,
+  allowed,
+  operation,
+  booleanFlags as bool,
+  numberFlags as numbers,
+} from "./catalog.js";
+const repeats = new Set(["group", "key", "alias"]);
+const argv = process.argv.slice(2),
+  words: string[] = [];
+const flags: Record<string, string | number | boolean | string[]> =
+  Object.create(null);
+const str = (name: string) =>
+  typeof flags[name] === "string" ? (flags[name] as string) : undefined;
+const many = (name: string) => (flags[name] as string[] | undefined) ?? [];
+const config = defaultLiteratureConfigPath();
+const traceId = randomUUID();
+function parse() {
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i]!;
+    if (!arg.startsWith("--")) {
+      words.push(arg);
+      continue;
+    }
+    const k = arg
+      .slice(2)
+      .replace(/-([a-z])/g, (_, c: string) => c.toUpperCase());
+    if (!k || k === "__proto__") throw new Error("无效选项");
+    if (bool.has(k)) {
+      flags[k] = true;
+      continue;
+    }
+    const v = argv[++i];
+    if (!v || v.startsWith("--")) throw new Error("缺少参数 --" + k);
+    if (repeats.has(k)) flags[k] = [...many(k), v];
+    else if (k in flags) throw new Error("重复参数 --" + k);
+    else
+      flags[k] = numbers.has(k)
+        ? z.coerce.number().int().nonnegative().parse(v)
+        : v;
+  }
+}
+async function read(file: string) {
+  const text =
+    file === "-"
+      ? await new Promise<string>((resolve, reject) => {
+          let s = "";
+          process.stdin
+            .setEncoding("utf8")
+            .on("data", (v) => (s += v))
+            .on("end", () => resolve(s))
+            .on("error", reject);
+        })
+      : await fs.readFile(file, "utf8");
+  return JSON.parse(text.replace(/^\uFEFF/, "")) as unknown;
+}
+async function workspace() {
+  if (flags.root && flags.library)
+    throw new Error("--root 和 --library 不能同时使用");
+  if (str("library")) {
+    const dir = path.resolve(str("library")!);
+    if (path.basename(dir) !== "literature")
+      throw new Error("--library 应指向 literature 目录");
+    return path.dirname(dir);
+  }
+  const selected =
+    str("root") ??
+    JSON.parse((await readOptional(config)) ?? "{}").activeWorkspace;
+  if (!selected) throw new Error("请选择 --root 工作目录或 --library 文献库");
+  const dir = path.resolve(selected);
+  if (path.basename(dir).toLowerCase() === "literature")
+    throw new Error(
+      "请用 --library 指向库本身，以免创建重复的 literature 目录",
+    );
+  return dir;
+}
+async function logEvent(event: Record<string, unknown>) {
+  const logs = path.join(path.dirname(config), "logs");
+  await fs.mkdir(logs, { recursive: true });
+  await fs.appendFile(
+    path.join(logs, "cli.ndjson"),
+    JSON.stringify({ at: new Date().toISOString(), ...event }) + "\n",
+  );
+}
+const commands = literatureOperations({
+  service: new LiteratureService({
+    mode: "standalone",
+    downloadRuntime: {
+      profileRoot: path.join(path.dirname(config), "browser-profile"),
+    },
+  }),
+  caller: { id: "local-cli", kind: "local", allowedRoots: [] },
+  mode: "standalone",
+  traceSink: {
+    write: (e) =>
+      logEvent({
+        traceId: e.traceId,
+        tool: e.tool,
+        ok: e.ok,
+        durationMs: e.durationMs,
+      }),
+  },
+});
+const catalogData = catalogFor(commands);
+const help = helpFor(catalogData, []);
+function requireValue(s: string | undefined, what: string) {
+  if (!s) throw new Error("缺少 " + what);
+  return s;
+}
+async function main(): Promise<Record<string, unknown>> {
+  const [cmd, sub, id, name] = words;
+  if (flags.version) return { version: LITERATURE_MANIFEST.version };
+  if (flags.help || !cmd)
+    return {
+      help: helpFor(catalogData, words),
+      ...(flags.json ? { catalog: catalogData } : {}),
+    };
+  const supported = allowed(commandName(words));
+  const unknown = Object.keys(flags).find((k) => !supported.includes(k));
+  if (unknown) throw new Error("此操作不支持 --" + unknown);
+  if (cmd === "doctor")
+    return {
+      version: LITERATURE_MANIFEST.version,
+      mode: "cli",
+      node: process.version,
+      commands: catalogData.commands.map((c) => c.command),
+      root: await workspace().catch(() => null),
+      bootstrap: !!(
+        await commands.get("get_guidance")!.execute({ category: "bootstrap" })
+      ).entryIndex,
+    };
+  if (cmd === "schema") {
+    const c = commands.get(operation(sub ?? ""));
+    if (c)
+      return {
+        input: z.toJSONSchema(c.schema, { io: "input" }),
+        output: z.toJSONSchema(c.output),
+      };
+    if (sub === "group")
+      return { input: z.toJSONSchema(groupEdit, { io: "input" }) };
+    if (sub === "import" || sub === "add")
+      return { input: z.toJSONSchema(options, { io: "input" }) };
+    throw new Error(help);
+  }
+  if (
+    words.length >
+    (cmd === "group" && sub === "rename"
+      ? 4
+      : ["group", "library", "guide"].includes(cmd)
+        ? 3
+        : ["schema", "audit"].includes(cmd)
+          ? 2
+          : 1)
+  )
+    throw new Error(help);
+  if (
+    (cmd === "group" &&
+      words.length >
+        (sub === "rename" ? 4 : ["suggest", "list"].includes(sub!) ? 2 : 3)) ||
+    (cmd === "library" &&
+      words.length > (["show", "locate"].includes(sub!) ? 3 : 2))
+  )
+    throw new Error(help);
+  if (
+    (cmd === "group" && sub === "create" && !id) ||
+    (cmd === "group" && sub === "rename" && !name)
+  )
+    throw new Error("缺少分组名称");
+  if (flags.from && flags.input) throw new Error("请选择一个输入");
+  if (
+    (flags.rule && (flags.auto || flags.alias)) ||
+    (flags.auto && flags.noAuto)
+  )
+    throw new Error("请分别配置普通组和智能组规则");
+  if (flags.match && !["any", "all"].includes(String(flags.match)))
+    throw new Error("请用 --match any 或 all");
+  const input = str("input") ? await read(str("input")!) : undefined;
+  const data = Object.fromEntries(
+    Object.entries(flags).filter(
+      ([k]) =>
+        ![
+          "input",
+          "out",
+          "root",
+          "library",
+          "json",
+          "group",
+          "folder",
+          "dryRun",
+          "metadataOnly",
+          "from",
+          "alias",
+          "hash",
+          "match",
+          "noChildren",
+        ].includes(k) &&
+        (k !== "key" || cmd === "citations"),
+    ),
+  );
+  if (
+    cmd === "group" ||
+    cmd === "library" ||
+    cmd === "add" ||
+    cmd === "import"
+  ) {
+    const root = await workspace(),
+      groups = many("group");
+    const runtime = {
+      profileRoot: path.join(path.dirname(config), "browser-profile"),
+    };
+    if (cmd === "add" || cmd === "import") {
+      const payload: Source[] = str("from")
+        ? await sources(root, str("from")!)
+        : itemsOf(input ?? data).map((data) => ({ data }));
+      const metadata = Object.fromEntries(
+        Object.entries(data).filter(([k]) =>
+          Object.hasOwn(itemSchema.shape, k),
+        ),
+      );
+      if ((str("from") || str("input")) && Object.keys(metadata).length) {
+        if (payload.length !== 1) throw new Error("批量输入请逐篇提供元数据");
+        const row = payload[0]!;
+        row.data = { ...(row.data as object), ...metadata };
+      }
+      return ingest(
+        root,
+        payload,
+        { ...flags, online: cmd === "add", groups },
+        runtime,
+      );
+    }
+    if (cmd === "group" && sub !== "list" && sub !== "suggest") {
+      const rules = async (f: string) => {
+        const r = await read(f);
+        return z
+          .array(z.unknown())
+          .min(1)
+          .parse(Array.isArray(r) ? r : (r as { all?: unknown })?.all);
+      };
+      return mutateGroup(root, {
+        action: sub,
+        id,
+        name: sub === "create" ? id : name,
+        parent: str("parent"),
+        keys: many("key"),
+        aliases: flags.alias,
+        all: str("rule") ? await rules(str("rule")!) : undefined,
+        auto: flags.noAuto
+          ? null
+          : str("auto")
+            ? await rules(str("auto")!)
+            : undefined,
+      });
+    }
+    if (sub === "sync")
+      return locked(root, async () => ({
+        saved: true,
+        entries: (await syncSnapshot(root)).entries,
+      }));
+    if (sub === "locate")
+      return locate(
+        root,
+        requireValue(id ?? many("key")[0], "key"),
+        requireValue(str("from"), "--from"),
+      );
+    const scan = await catalog(root, !flags.noChildren, !!flags.hash);
+    if (cmd === "group") {
+      if (sub === "suggest")
+        return suggest(
+          scan.collections,
+          input
+            ? itemsOf(input).map((v) => {
+                const m = normalizeItem(v);
+                return {
+                  title: m.title,
+                  summary: m.summary ?? null,
+                  keywords: m.keywords ?? [],
+                };
+              })
+            : scan.entries.map((p) => ({
+                title: p.name,
+                keywords: p.keyInfo.keywords,
+                summary: p.summary,
+              })),
+        );
+      return {
+        groups: scan.collections.map(({ keys, ...g }) => ({
+          ...g,
+          count: keys.length,
+        })),
+        ungrouped: scan.ungrouped.length,
+        warnings: scan.warnings,
+      };
+    }
+    if (sub === "show") {
+      const paper = scan.entries.find((e) => e.key === (id ?? many("key")[0]));
+      if (!paper) throw new Error("未找到论文");
+      const { record } = await recordAt(root, paper);
+      return {
+        paper,
+        record,
+        ...(paper.reference
+          ? {
+              source: await resolveReference(record.material).catch(() => null),
+            }
+          : {}),
+      };
+    }
+    if (sub === "check")
+      return {
+        counts: scan.counts,
+        issues: scan.issues,
+        warnings: scan.warnings,
+        entries: await Promise.all(
+          scan.entries.map(async (e) => ({
+            key: e.key,
+            issues: e.facts.missing,
+            sha256: e.facts.sha256,
+            ...(flags.hash && e.materialHash && e.files.pdf
+              ? { hashMatches: e.materialHash === e.facts.sha256 }
+              : {}),
+            ...(e.reference
+              ? {
+                  referenceAvailable: await resolveReference(
+                    (await recordAt(root, e)).record.material,
+                  ).then(
+                    () => true,
+                    () => false,
+                  ),
+                }
+              : {}),
+          })),
+        ),
+      };
+    if (sub !== "list" && sub !== "find") throw new Error(help);
+    const scope = selectGroups(scan, groups, flags.match === "all").filter(
+      (p) =>
+        (!flags.doi ||
+          (!!normalizeDoi(flags.doi) &&
+            normalizeDoi(p.keyInfo.doi) === normalizeDoi(flags.doi))) &&
+        (!flags.round || p.provenance.surveyRound === flags.round) &&
+        (!flags.query ||
+          JSON.stringify(p)
+            .toLowerCase()
+            .includes(String(flags.query).toLowerCase())),
+    );
+    const hits = flags.pendingDownloads ? scope.filter(isPendingDownload) : scope;
+    const offset = Number(flags.offset ?? 0),
+      limit = Number(flags.limit ?? 20);
+    return {
+      root,
+      total: hits.length,
+      downloadProgress: downloadProgress(scope),
+      offset,
+      limit,
+      nextOffset: limit > 0 && offset + limit < hits.length ? offset + limit : null,
+      issues: scan.issues,
+      warnings: scan.warnings,
+      entries: hits
+        .slice(offset, offset + limit)
+        .map((p) => ({
+          key: p.key,
+          title: p.name,
+          directory: p.directory,
+          groups: p.groupNames,
+          files: p.files,
+          reference: p.reference,
+          identity: p.facts.identityStatus,
+          pendingDownload: isPendingDownload(p),
+          ...(flags.pendingDownloads ? {
+            targetPath: p.directory + "/paper.pdf",
+            surveyRound: p.provenance.surveyRound,
+            doi: p.keyInfo.doi,
+            arxivId: p.keyInfo.arxivId,
+            pmid: p.keyInfo.pmid,
+            url: p.keyInfo.url,
+            downloadStatus: p.facts.downloadStatus,
+            checkedAt: p.facts.checkedAt,
+            reviewCandidate: p.facts.reviewCandidate,
+          } : {}),
+        })),
+    };
+  }
+
+  const fn = commands.get(operation(cmd));
+  if (!fn) throw new Error(help);
+  const args: Record<string, unknown> = Object.create(null);
+  if (Array.isArray(input))
+    args[
+      cmd === "normalize" ? "items" : cmd === "citations" ? "seeds" : "records"
+    ] = input;
+  else if (input) Object.assign(args, input);
+  if (
+    cmd === "normalize" &&
+    Array.isArray(args.records) &&
+    args.sourceOutcome
+  ) {
+    const source = (args.sourceOutcome as { source: string }).source;
+    args.items = args.records.map((record) => ({ source, record }));
+  }
+  if ((cmd === "audit" || cmd === "export") && args.records) {
+    for (const k of ["traceId", "ok", "warnings", "next", "summary", "issues"])
+      delete args[k];
+  }
+  if (cmd === "guide" && (!input || sub)) {
+    if (sub === "entry") args.entryId = requireValue(id, "entryId");
+    else args.category = sub ?? "bootstrap";
+  }
+  if (cmd === "corpus") {
+    if (
+      flags.root ||
+      flags.library ||
+      (!args.workspaceRoot && !flags.workspaceRoot)
+    )
+      args.workspaceRoot = await workspace();
+    if (flags.group) args.group = many("group")[0];
+  }
+  if (cmd === "audit" && sub) args.operation = sub;
+  for (const [k, v] of Object.entries(data)) {
+    if (k === "key" && cmd === "citations") {
+      args.key = many("key")[0];
+      continue;
+    }
+    const field = k === "output" ? "outputPath" : k === "file" ? "pdfPath" : k;
+    if (field in args && args[field] !== v)
+      throw new Error("参数冲突 " + field);
+    args[field] = k === "expect" ? await read(String(v)) : v;
+  }
+  const result = await fn.execute(args);
+  if (cmd === "guide" || cmd === "get_guidance") return guideForCli(result);
+  if (cmd === "download") {
+    const m = result.manifest as {
+      downloadStatus: string;
+      paperIdentityStatus: string;
+    };
+    result.ok =
+      m.downloadStatus === "downloaded" && m.paperIdentityStatus !== "mismatch";
+    result.next =
+      m.paperIdentityStatus === "verified"
+        ? "已核验。长期保留请使用 import --mode copy"
+        : "请用 verify --file … --expect … 核验正文身份";
+  }
+  if (cmd === "verify") result.ok = result.outcome === "verified";
+  if (cmd === "search")
+    result.ok = ["succeeded", "empty"].includes(
+      String((result.sourceOutcome as { outcome: string }).outcome),
+    );
+  if (cmd === "export") result.ok = result.inputCount === result.outputCount;
+  if (cmd === "resolve")
+    result.ok = ["resolved", "probable"].includes(String(result.outcome));
+  if (cmd === "citations") {
+    const seeds = result.seedResults as {
+      sourceOutcomes: { outcome: string }[];
+    }[];
+    result.ok =
+      seeds.length > 0 &&
+      seeds.every((s) =>
+        s.sourceOutcomes.some((o) =>
+          ["succeeded", "empty"].includes(o.outcome),
+        ),
+      );
+  }
+  if (cmd === "audit" && result.valid === false) result.ok = false;
+  if (cmd === "corpus" && result.readingHint)
+    result.readingHint = cliText(String(result.readingHint));
+  return result;
+}
+
+async function run() {
+  let result: Record<string, unknown>;
+  try {
+    parse();
+    const data = await main();
+    result = { ok: true, traceId, ...data };
+    if (!result.ok) process.exitCode = 4;
+    if (flags.out) {
+      const dest = path.resolve(String(flags.out));
+      try {
+        await fs.writeFile(dest, JSON.stringify(result, null, 2) + "\n", {
+          flag: "wx",
+        });
+        const {
+          ok,
+          traceId,
+          summary,
+          issues,
+          warnings,
+          next,
+          sourceOutcome,
+          manifest,
+          readingHint,
+          results,
+          inputCount,
+          outputCount,
+          format,
+          outputPath,
+          outcome,
+          valid,
+          seedCount,
+          root,
+          total,
+          downloadProgress,
+          nextOffset,
+        } = result;
+        result = {
+          ok,
+          traceId,
+          summary,
+          issues,
+          warnings,
+          next,
+          sourceOutcome,
+          manifest,
+          readingHint,
+          detailsPath: dest,
+          inputCount,
+          outputCount,
+          format,
+          outputPath,
+          outcome,
+          valid,
+          seedCount,
+          root,
+          total,
+          downloadProgress,
+          nextOffset,
+          review: Array.isArray(results)
+            ? results.filter((r) => r.issue)
+            : undefined,
+        };
+      } catch (e) {
+        process.exitCode = 5;
+        result = {
+          ...result,
+          operationSucceeded: result.ok,
+          ok: false,
+          deliveryError: String(e),
+        };
+      }
+    }
+  } catch (e) {
+    const error = e as Error & {
+      code?: string;
+      details?: unknown;
+      traceId?: string;
+    };
+    process.exitCode = error.code && error.code !== "VALIDATION_ERROR" ? 3 : 2;
+    result = {
+      ok: false,
+      traceId: error.traceId ?? traceId,
+      error: {
+        code: error.code ?? "INVALID_COMMAND",
+        message: error.message,
+        details: error.details,
+      },
+    };
+  }
+  if (
+    result.traceId === traceId &&
+    !flags.help &&
+    !flags.version &&
+    words.length
+  )
+    await logEvent({ traceId, operation: words[0], ok: result.ok }).catch(
+      () => {
+        result.traceWarning = "诊断记录写入失败";
+      },
+    );
+  console.log(
+    argv.includes("--json")
+      ? JSON.stringify(result)
+      : (result.help ?? JSON.stringify(result, null, 2)),
+  );
+}
+void run();

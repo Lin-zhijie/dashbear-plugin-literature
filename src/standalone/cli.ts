@@ -1,6 +1,9 @@
 #!/usr/bin/env node
 import { execFile } from "node:child_process";
 import path from "node:path";
+import { readFile } from "node:fs/promises";
+import { defaultLiteratureConfigPath } from "./config.js";
+import { LITERATURE_MANIFEST } from "../manifest.js";
 import { startLiteratureStandaloneServer } from "./server.js";
 
 function parseArgs(argv: string[]): { root?: string; port?: number; config?: string; open: boolean } {
@@ -37,8 +40,29 @@ function openBrowser(url: string): void {
   }
 }
 
+// A second desktop launch should reopen the existing standalone workspace.
+async function reopenDesktop(configPath: string): Promise<boolean> {
+  try {
+    const config = JSON.parse((await readFile(configPath, "utf8")).replace(/^\uFEFF/, ""));
+    if (!Number.isInteger(config.port) || config.port < 1 || config.port > 65535) return false;
+    const base = "http://127.0.0.1:" + config.port + "/";
+    const response = await fetch(base + "api/state?view=library", {
+      redirect: "error", signal: AbortSignal.timeout(1600),
+    });
+    if (!response.ok) return false;
+    const state = await response.json() as { name?: string; configPath?: string };
+    if (state.name !== LITERATURE_MANIFEST.standaloneName || state.configPath !== configPath) return false;
+    openBrowser(base);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 async function main(): Promise<void> {
   const args = parseArgs(process.argv.slice(2));
+  if (args.open && !args.root && args.port === undefined &&
+      await reopenDesktop(args.config ?? defaultLiteratureConfigPath())) return;
   const running = await startLiteratureStandaloneServer({
     ...(args.config ? { configPath: args.config } : {}),
     ...(args.root ? { defaultWorkspace: args.root } : {}),
@@ -47,7 +71,7 @@ async function main(): Promise<void> {
 
   console.error(`DashBear literature kernel listening`);
   console.error(`  Showcase UI : ${running.uiUrl}`);
-  console.error(`  MCP Endpoint: ${running.endpoint}`);
+  console.error("  CLI  dashbear-literature --help");
   console.error(`  Workspace   : ${running.config.activeWorkspace}`);
   console.error(`  Config      : ${running.config.configPath}`);
 

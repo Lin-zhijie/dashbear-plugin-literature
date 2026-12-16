@@ -5,7 +5,8 @@
   "type": "module",
   "description": "DashBear 文献台插件独立小核：学术文献多源检索、引文扩展、全文下载核验、AI 精读落盘与领域简报。物理自包含，可整体剪切到任意目录独立运行。",
   "bin": {
-    "dashbear-plugin-literature": "./dist/standalone/cli.js"
+    "dashbear-plugin-literature": "./dist/standalone/cli.js",
+    "dashbear-literature": "./dist/cli/main.js"
   },
   "exports": {
     ".": {
@@ -18,15 +19,24 @@
     }
   },
   "scripts": {
-    "build:server": "tsc -p tsconfig.json && node scripts/copy-assets.mjs",
+    "build:server": "tsc -p tsconfig.json && node scripts/copy-assets.mjs && node scripts/build-cli.mjs",
     "build:ui": "vite build -c vite.config.ts",
     "build": "npm run build:server && npm run build:ui",
+    "setup": "node scripts/setup.mjs",
+    "desktop": "node dist/standalone/cli.js --open",
+    "shortcut:desktop": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/install-desktop-shortcut.ps1",
     "start": "node dist/standalone/cli.js",
-    "dev": "tsx src/standalone/cli.ts"
+    "dev": "tsx src/standalone/cli.ts",
+    "lit": "tsx src/cli/main.ts",
+    "test": "node --import tsx --test tests/*.test.mjs",
+    "pack:cli": "node scripts/pack-cli.mjs",
+    "install:cli": "node scripts/install-cli.mjs",
+    "remove:cli": "node scripts/install-cli.mjs --remove"
   },
   "dependencies": {
     "@modelcontextprotocol/node": "2.1.2",
     "@modelcontextprotocol/server": "2.4.0",
+    "undici": "7.30.5",
     "zod": "4.6.7"
   },
   "devDependencies": {
@@ -34,6 +44,8 @@
     "@types/react": "^19.0.0",
     "@types/react-dom": "^19.0.0",
     "@vitejs/plugin-react": "^4.3.4",
+    "esbuild": "0.28.2",
+    "postject": "1.0.0-alpha.6",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
     "tsx": "4.23.15",

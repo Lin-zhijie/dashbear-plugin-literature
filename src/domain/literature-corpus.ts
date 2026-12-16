@@ -22,6 +22,7 @@ export interface LiteratureCorpusKeyInfo {
   authors: string[];
   doi: string | null;
   arxivId: string | null;
+  pmid?: string | null;
   url: string | null;
   keywords: string[];
   publicationType: string | null;
@@ -42,6 +43,7 @@ export interface LiteratureCorpusFacts {
   sha256?: string | null;
   identityStatus: string | null;
   downloadStatus: string | null;
+  reviewCandidate?: string | null;
   checkedAt: string | null;
   missing: string[];
 }
@@ -58,6 +60,9 @@ export interface LiteratureCorpusEntry {
   group: string | null;
   /** 相对课题工作区的目录，例如 literature/papers/packet-classification/arxiv-2408.04390 */
   directory: string;
+  groupNames?: string[];
+  reference?: boolean;
+  materialHash?: string | null;
   name: string | null;
   category: LiteratureCorpusCategory | null;
   summary: string | null;
