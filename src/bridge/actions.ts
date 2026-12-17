@@ -5,7 +5,7 @@ import {syncSnapshot} from "../library/catalog.js";
 import path from "node:path";
 import { PluginError, type PluginMode, type WorkspaceScope } from "../types/plugin-contract.js";
 import { assertInside } from "../core/filesystem.js";
-import { scanLiteratureBriefings } from "../core/literature-briefings.js";
+import { countLiteratureBriefings, scanLiteratureBriefings } from "../core/literature-briefings.js";
 import { scanLiteratureCorpus } from "../core/literature-corpus.js";
 import { checkLiteratureRuntime } from "../core/runtime-check.js";
 import { LiteratureGuidanceProvider } from "../guidance/literature-guidance.js";
@@ -45,6 +45,7 @@ export async function handleLiteratureBridgeAction(
     }
 
     case "briefings.list": {
+      if (input.countOnly === true) return { count: await countLiteratureBriefings(scope.workspaceRoot) };
       return scanLiteratureBriefings(scope.workspaceRoot);
     }
 

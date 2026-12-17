@@ -11,7 +11,7 @@ import {
   readEmbeddedInstanceId,
   type EmbeddedBridgeInit,
 } from "./embedded-bridge.js";
-import { LiteratureWorkspace, type LiteratureNavLocation, type LiteratureNavRequest, type LiteratureViewTab } from "./LiteratureWorkspace.js";
+import { LiteratureWorkspace, type LiteratureViewState, type LiteratureNavLocation, type LiteratureNavRequest, type LiteratureViewTab } from "./LiteratureWorkspace.js";
 
 function readQueryFlag(name: string): string | null {
   const value = new URLSearchParams(window.location.search).get(name);
@@ -138,6 +138,10 @@ export const LiteratureEmbeddedRoot: React.FC = () => {
     [bridge],
   );
 
+  const snapshot = useCallback((state: LiteratureViewState) => {
+    bridge.emit("state-snapshot", { state });
+  }, [bridge]);
+
   if (!init) {
     return (
       <div className="literature-embedded-waiting">
@@ -151,6 +155,8 @@ export const LiteratureEmbeddedRoot: React.FC = () => {
       <LiteratureWorkspace
         key={bridge.scope.scopeId}
         bridge={bridge}
+        initialState={(init.navRequest?.state ?? {}) as Partial<LiteratureViewState>}
+        onStateChange={snapshot}
         navigationRequest={navRequest}
         onNavigate={handleNavigate}
         refreshToken={refreshToken}

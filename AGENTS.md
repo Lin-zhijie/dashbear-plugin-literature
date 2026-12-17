@@ -32,7 +32,7 @@ research_get_guidance(category="bootstrap")
 
 ## 3. 主干 MCP 与 CLI
 
-主干 MCP 共 15 项，含插件合计 15 个工具。唯一地址为 `/mcp`，以实时 `tools/list` 为准。
+主干 MCP 共 15 项，含插件合计 16 个工具。唯一地址为 `/mcp`，以实时 `tools/list` 为准。
 
 | 入口 | 工具与命令 |
 |---|---|
@@ -41,6 +41,18 @@ research_get_guidance(category="bootstrap")
 
 用 `dashbear --help` 发现 CLI 命令，`dashbear schema run archive --json` 查看参数。bootstrap 的 `access.cli` 提供操作映射。提交仍用原生 Git。
 
+## 已挂载能力插件（独立四层，涉及对应领域强制读 bootstrap）
+
+下列插件由当前内核启用并挂载。**强制规则**：只要任务涉及任一插件的触发场景或覆盖领域，且当前上下文尚无该插件有效 bootstrap（首次进入该领域或上下文压缩后丢失），在开始检索、阅读、分析或落盘前**必须先调用对应插件的独立 bootstrap**；会话内已读且有效时复用。过程证据归当前 Run，长期资产归对应插件目录。
+
+### 文献台（literature）
+
+- **强制触发场景**：文献调研、引文扩展、论文阅读与精读、领域分析与简报、论文下载核验与语料整理。
+- **覆盖范围**：学术文献多源关键词检索、前后向引文与多锚点共引、权威标识取证、待下载论文与进度查询、PDF 下载与身份核验、论文精读报告落盘、领域分析简报整理、论文入库、手动导入与智能多分组。可用本机 dashbear-literature --help 发现命令。
+- **资产位置**：`<课题工作区>/literature/papers/[<group>/]<key>/`（正文与精读报告）及 `<课题工作区>/literature/briefings/`（领域简报）。
+- **独立启动入口（强制）**：涉及上述场景或本插件覆盖领域，且当前上下文尚无本插件有效 bootstrap（首次进入或上下文压缩后）时，**必须先调用** `literature_get_guidance(category="bootstrap")`；会话内有效时复用，不重复读取。
+- **MCP 工具（1）**：`literature_get_guidance`
+- **CLI** `dashbear-literature --help`
 
 ## 4. 扩展约定
 
@@ -50,3 +62,9 @@ research_get_guidance(category="bootstrap")
 - 新的主干工作哲学写入大核 `bootstrap.philosophy`，插件领域哲学归各自插件的独立 `bootstrap`。
 
 <!-- DASHBEAR:AGENTS:END -->
+
+## 公共组件同步
+
+嵌入模式随主干内核暂停与重载，保留视图和草稿。显示引用以当前工作区为边界，图片在正文展示，跨模块文件交给宿主文件台。独立版通过本地只读预览处理引用。展示范围不扩大写入范围。
+
+文献台使用主干维护的共享组件。宿主安装用本次安装提供的主干包，独立安装用仓库随附版本，不能要求用户签出主平台。文档阅读、编辑和图片支持统一使用 @dashbear/document-kit。新增格式或修复通用行为时修改公共源码，保留各入口的资源范围与写入权限。变更此类组件的接口、样式、依赖或打包方式时，同步检查主平台和受影响插件的调用、版本、随附包与锁文件，验证主平台、宿主安装和独立安装。未同步的差异及后续安排记入 Run，避免手改发布包或在插件中复制实现。

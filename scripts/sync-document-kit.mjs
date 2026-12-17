@@ -1,0 +1,23 @@
+import { execFileSync } from "node:child_process";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+const root = fileURLToPath(new URL("../", import.meta.url));
+const source = process.argv[2];
+if (!source || !process.env.npm_execpath) throw Error("npm run sync:document-kit -- <主平台目录>");
+const kit = path.resolve(source, "packages/document-kit");
+const pkg = JSON.parse(readFileSync(path.join(kit, "package.json"), "utf8"));
+if (pkg.name !== "@dashbear/document-kit") throw Error("公共包名称不匹配");
+const vendor = path.join(root, "vendor");
+mkdirSync(vendor, { recursive: true });
+const npm = (...args) => execFileSync(process.execPath, [process.env.npm_execpath, ...args], { cwd: root, encoding: "utf8" });
+const [artifact] = JSON.parse(npm("pack", kit, "--ignore-scripts", "--json", "--pack-destination", vendor));
+const target = "file:vendor/" + artifact.filename;
+const manifest = JSON.parse(readFileSync(path.join(root, "package.json"), "utf8"));
+manifest.devDependencies[pkg.name] = target;
+writeFileSync(path.join(root, "package.json"), JSON.stringify(manifest, null, 2) + "\n");
+npm("install", "--save-dev", "--ignore-scripts", "--no-audit", "--no-fund", "--prefer-offline", target);
+const locked = JSON.parse(readFileSync(path.join(root, "package-lock.json"), "utf8")).packages["node_modules/" + pkg.name];
+if (locked?.integrity !== artifact.integrity) throw Error("包校验值与锁文件不同，请检查版本号与发布包");
+console.log(pkg.name, pkg.version, target, artifact.integrity);

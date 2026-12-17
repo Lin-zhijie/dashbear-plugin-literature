@@ -10,8 +10,10 @@
 
 - **长期保留的论文**：已核验正文由收录命令写入 `literature/papers/[<group>/]<key>/paper.pdf`，一次到位；不存在"先放 Run、以后再提升"的两段式。
 - **纯试验、平台测评、工具跑通验证的样本**：写 Run 的 `tmp/`，归档即清理，不进语料。
-- **暂时不确定**：留在 Run 的 `artifacts/`；它不会变成语料，因为语料成员资格只看 `literature/papers/` 下有没有这篇的目录。
+- **暂时不确定**：留在 Run 的 `artifacts/`；它不会变成语料，因为语料成员资格只看 `literature/papers/` 下有没有这篇的目录或 PDF。
 - **已有语料**（文献管理软件、BibTeX、本地 PDF）：视为只读输入，导入记录并引用原路径，不搬迁、不改名用户的文件。
+
+若 `library list` 返回 `looseFile`，该 PDF 尚未建档。开始精读前自动执行 `dashbear-literature library prepare KEY --root W --json`，使用返回的 `directory` 读取 `paper.pdf`、补齐书目信息并保存报告。禁止将报告写在共享目录。该命令只整理库内 PDF，不移动外部引用。
 
 ## 二、一篇论文一个目录
 
@@ -105,7 +107,7 @@ literature/papers/<group>/<key>/
 <课题工作区>/literature/papers/<group>/<key>/paper.pdf
 ```
 
-key 按 DOI → arXiv 基础 ID → PMID → 标题兜底派生（与 `literature_corpus` 扫描一致）；group 是可选的实体目录，逻辑分组另存 groups.json。父目录会自动创建，但存到哪里必须由你决定；下载是排他写入、不覆盖已有文件。
+key 按 DOI → arXiv 基础 ID → PMID → 标题兜底派生（与 `literature_corpus` 扫描一致）；group 可包含多级目录，额外关联与规则另存 groups.json。父目录会自动创建，但存到哪里必须由你决定；下载是排他写入、不覆盖已有文件。
 
 试验样本不要写进语料，仍写到 Run 的 `tmp/`。
 

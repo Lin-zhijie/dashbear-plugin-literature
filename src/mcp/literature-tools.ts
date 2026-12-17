@@ -492,6 +492,8 @@ const corpusEntrySchema = z.object({
   key: z.string(),
   group: z.string().nullable(),
   directory: z.string(),
+  looseFile: z.string().optional(),
+  pdfFile: z.string().optional(),
   name: z.string().nullable(),
   category: z.enum(literatureCorpusCategoryValues).nullable(),
   summary: z.string().nullable(),
@@ -625,13 +627,13 @@ export function literatureOperations(dependencies: LiteratureToolDependencies,
   const corpusInputSchema = mode === "embedded"
     ? z.object({
       topicId: z.string().trim().min(1).describe("课题 ID"),
-      group: z.string().trim().min(1).max(120).optional().describe("仅扫描某个主题分组（papers/<group>）"),
+      group: z.string().trim().min(1).max(2048).optional().describe("按相对目录筛选，包含子组（如 系统/内存）"),
       round: z.number().int().min(1).max(999).optional().describe("仅筛选某个调研轮次（对应 record.json 中的 surveyRound，如 1、2）"),
       computeHashes: z.boolean().default(false).describe("是否计算正文 sha256；默认关闭，避免每次列表都全量读盘"),
     })
     : z.object({
       workspaceRoot: z.string().trim().min(1).max(2048).optional().describe("可选工作区绝对路径（必须在 allowedRoots 内）；省略时默认扫描文献台当前激活工作区"),
-      group: z.string().trim().min(1).max(120).optional().describe("仅扫描某个主题分组（papers/<group>）"),
+      group: z.string().trim().min(1).max(2048).optional().describe("按相对目录筛选，包含子组（如 系统/内存）"),
       round: z.number().int().min(1).max(999).optional().describe("仅筛选某个调研轮次（对应 record.json 中的 surveyRound，如 1、2）"),
       computeHashes: z.boolean().default(false).describe("是否计算正文 sha256；默认关闭，避免每次列表都全量读盘"),
     });
@@ -640,7 +642,7 @@ export function literatureOperations(dependencies: LiteratureToolDependencies,
     "literature_corpus",
     {
       title: mode === "embedded" ? "课题文献库只读扫描" : "文献库只读扫描",
-      description: `只读扫描 ${rootLabel}/literature/papers/**：每篇论文一个以 key 命名的目录，正文、record.json、AI 精读报告（report-ai.md）与人工报告（report-human.md）同处一处。返回条目（名称、类别、关键信息、简介、调研轮次溯源）与缺失事实（无 record、无正文、无报告、身份状态、重复 key）。不写索引、不缓存、不判断该不该读；内容来自 record.json，事实来自磁盘。`,
+      description: `只读扫描 ${rootLabel}/literature/papers/**：递归识别分组和散放 PDF（looseFile，精读前用 library prepare 整理），已建档论文使用以 key 命名的目录，正文、record.json、AI 精读报告（report-ai.md）与人工报告（report-human.md）同处一处。返回条目（名称、类别、关键信息、简介、调研轮次溯源）与缺失事实（无 record、无正文、无报告、身份状态、重复 key）。不写索引、不缓存、不判断该不该读；内容来自 record.json，事实来自磁盘。`,
       inputSchema: corpusInputSchema,
       outputSchema: corpusOutputSchema,
       annotations: {

@@ -6,6 +6,7 @@ import { renderMarkdownHtml } from "../markdown.js";
 import "./standalone.css";
 
 interface LiteratureServerState {
+  previewBase: string;
   name: string;
   version: string;
   endpoint: string;
@@ -227,6 +228,10 @@ export const LiteratureStandaloneApp: React.FC = () => {
             body: JSON.stringify({ relativePath }),
           });
         },
+      },
+      resolveWorkspaceImageUrl: relativePath => serverState.previewBase + relativePath.split("/").map(encodeURIComponent).join("/") + "?image=1",
+      openWorkspaceFile: relativePath => {
+        window.open(serverState.previewBase + relativePath.split("/").map(encodeURIComponent).join("/"), "_blank", "noopener,noreferrer");
       },
       resolveAssetUrl: (relativePath: string) => {
         const clean = relativePath.replaceAll("\\", "/").replace(/^\/+/, "");

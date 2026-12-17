@@ -1,3 +1,4 @@
+import { createHmac, randomBytes } from "node:crypto";
 import { execFile } from "node:child_process";
 import { createReadStream, existsSync, promises as fs } from "node:fs";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
@@ -38,7 +39,11 @@ const MIME_TYPES: Record<string, string> = {
   ".css": "text/css; charset=utf-8",
   ".json": "application/json; charset=utf-8",
   ".svg": "image/svg+xml",
+  ".avif": "image/avif",
+  ".bmp": "image/bmp",
+  ".ico": "image/x-icon",
   ".png": "image/png",
+  ".gif": "image/gif",
   ".jpg": "image/jpeg",
   ".jpeg": "image/jpeg",
   ".webp": "image/webp",
@@ -135,6 +140,10 @@ export async function startLiteratureStandaloneServer(options: {
     displayName: path.basename(config.activeWorkspace) || config.activeWorkspace,
   });
 
+  // Never reuse a URL from the previous workspace after a switch.
+  const secret = randomBytes(32);
+  const previewBase = (workspace: string) => "/workspace-preview/" +
+    createHmac("sha256", secret).update(workspace).digest("hex") + "/";
   const validateHost = localhostHostValidation();
   const validateOrigin = localhostOriginValidation();
 
@@ -167,6 +176,7 @@ export async function startLiteratureStandaloneServer(options: {
             uiUrl: `http://127.0.0.1:${config.port}/`,
             configPath: config.configPath,
             scope: currentScope(),
+            previewBase: previewBase(config.activeWorkspace),
             workspaces: config.workspaces.map(w => ({
               scopeId: w,
               workspaceRoot: w,
@@ -282,6 +292,35 @@ export async function startLiteratureStandaloneServer(options: {
           return;
         }
 
+        if (pathname.startsWith("/workspace-preview/")) {
+          const workspace = config.activeWorkspace;
+          const base = previewBase(workspace);
+          if (!pathname.startsWith(base) || req.method !== "GET") { res.writeHead(404).end(); return; }
+          const relative = decodeURIComponent(pathname.slice(base.length));
+          const file = assertInside(workspace, path.resolve(workspace, relative));
+          const [root, target] = await Promise.all([workspace, file].map(value => fs.realpath(value).catch(() => undefined)));
+          if (!root || !target) { res.writeHead(404).end(); return; }
+          assertInside(root, target);
+          const stat = await fs.stat(target);
+          if (!stat.isFile()) { res.writeHead(404).end(); return; }
+          const ext = path.extname(target).toLowerCase();
+          const image = MIME_TYPES[ext]?.startsWith("image/");
+          if (url.searchParams.has("image") && !image) { res.writeHead(415).end(); return; }
+          // Never run referenced workspace scripts or HTML under the server's origin.
+          const mime = image || ext === ".pdf" ? MIME_TYPES[ext]! :
+            /^\.(?:md|markdown|txt|log|csv|tsv|json|js|ts|py|html?|css|xml|ya?ml|toml|tex|diff|patch)$/.test(ext)
+              ? "text/plain; charset=utf-8" : "application/octet-stream";
+          res.writeHead(200, {
+            "content-type": mime, "content-length": stat.size,
+            "content-disposition": mime === "application/octet-stream" ? "attachment" : "inline",
+            "cache-control": "no-store", "x-content-type-options": "nosniff",
+            "content-security-policy": "sandbox; default-src 'none'; style-src 'unsafe-inline'",
+            "referrer-policy": "no-referrer", "cross-origin-resource-policy": "same-origin",
+          });
+          createReadStream(target).on("error", () => res.destroy()).pipe(res);
+          return;
+        }
+
         // 4. Streaming binary assets (PDFs, images) inside <activeWorkspace>/literature/
         //    (Yield to compiled Vite UI assets in dist-ui/assets/* when present)
         if (pathname.startsWith("/assets/")) {
@@ -294,7 +333,13 @@ export async function startLiteratureStandaloneServer(options: {
             return;
           }
           const rel = decodeURIComponent(pathname.slice("/assets/".length));
-          const target = literatureInsideActive(rel);
+          const workspace = config.activeWorkspace;
+          const file = literatureInsideActive(rel);
+          const [root, scope, target] = await Promise.all([workspace, path.join(workspace, "literature"), file]
+            .map(item => fs.realpath(item).catch(() => undefined)));
+          if (!root || !scope || !target) { res.writeHead(404).end(); return; }
+          assertInside(root, scope);
+          assertInside(scope, target);
           const stat = await fs.stat(target).catch(() => undefined);
           if (!stat || !stat.isFile()) {
             res.writeHead(404);
@@ -306,7 +351,7 @@ export async function startLiteratureStandaloneServer(options: {
           res.writeHead(200, {
             "content-type": mime,
             "content-length": stat.size,
-            "content-disposition": `inline; filename="${path.basename(target)}"`,
+            "content-disposition": "inline",
           });
           createReadStream(target).pipe(res);
           return;

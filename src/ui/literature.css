@@ -1,5 +1,7 @@
 /* 文献台插件 Shared Component Styles — Magpie & Alma Quiet Surface */
 
+.literature-embedded-root { height: 100vh; min-height: 0; }
+
 .literature-root {
   display: flex;
   flex-direction: column;
@@ -140,7 +142,7 @@
 
 .literature-table {
   width: 100%;
-  min-width: 100%;
+  min-width: 740px;
   table-layout: fixed;
   border-collapse: collapse;
   font-size: 12.5px;
@@ -413,6 +415,7 @@
 }
 
 .literature-editor-wrap {
+  min-width: 0;
   flex: 1;
   min-height: 0;
   display: flex;
@@ -453,3 +456,62 @@
   padding: 12px 18px 16px;
   overflow: hidden;
 }
+
+/* Shared group navigation and catalog selection */
+.lit-library-layout {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  position: relative;
+  container-type: inline-size;
+}
+.lit-library-layout > :first-child { min-width: 0; }
+.lit-tree {
+  width: clamp(208px, 20%, 280px);
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px 10px;
+  background: var(--sidebar-bg);
+  border-left: 1px solid var(--line);
+  font-size: 12.5px;
+}
+.lit-tree-scroll { flex: 1; overflow: auto; }
+.lit-tree-head, .lit-tree-all, .lit-tree-row, .lit-tree-link, .lit-export {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.lit-tree-head, .lit-tree-all { padding: 0 6px; }
+.lit-tree-head strong { margin-right: auto; font-size: 13px; }
+.lit-tree-rule { border-top: 1px solid var(--line); margin: 8px; }
+.lit-tree-row { margin: 2px 0; border-radius: var(--r-md); gap: 2px; }
+.lit-tree-row:hover { background: var(--pill); }
+.lit-tree-row.active, .literature-table tr.lit-checked { background: var(--accent-soft); }
+.lit-tree-row.active { color: var(--accent); font-weight: 650; }
+.lit-tree-link, .lit-disclose {
+  border: 0;
+  background: transparent;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  padding: 0;
+}
+.lit-disclose { flex: 0 0 16px; text-align: center; color: var(--muted); }
+button.lit-disclose { height: 30px; }
+.lit-tree-link { flex: 1; padding: 8px 9px 8px 2px; min-width: 0; }
+.lit-tree-link span { overflow-wrap: anywhere; }
+.lit-tree-link small { margin-left: auto; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+.lit-library-layout input[type="checkbox"] { accent-color: var(--accent); cursor: pointer; }
+.lit-export { flex-wrap: wrap; font-size: 12px; color: var(--muted); }
+.lit-export .db-select { margin-left: auto; min-height: 28px; height: 28px; padding-block: 0; }
+@container (max-width: 850px) {
+  .lit-tree { width: 178px; }
+  .literature-browse-wrap:not(.collapsed) { grid-template-columns: 200px minmax(0, 1fr); }
+}
+
+@container (max-width: 650px) {
+  .lit-tree { position: absolute; inset: 0 0 0 auto; z-index: 3; box-shadow: -5px 0 20px #0001; }
+}
+.literature-table :is(th,td):first-child { text-align: center; padding-inline: 4px; }

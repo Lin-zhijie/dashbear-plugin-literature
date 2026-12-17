@@ -72,7 +72,7 @@ test("overlapping groups, live rules, suggestions, immutable provenance", async 
   );
   assert.equal(selectGroups(before, [g, h]).length, 3);
   assert.equal(selectGroups(before, [g, h], true).length, 1);
-  const dir = path.join(root, batch.results[0].directory);
+  const dir = path.join(root, before.entries.find(e=>e.key===keys[0]).directory);
   await write(path.join(dir, "report-ai.md"), "# Experimental evidence");
   const human = await write(path.join(dir, "report-human.md"), "only human");
   const second = await ingest(root, [input[0]], { round: 2, groups: [g, h] });
@@ -90,7 +90,8 @@ test("overlapping groups, live rules, suggestions, immutable provenance", async 
     snapshot.entries.find((e) => e.key === keys[0]).provenance.surveyRound,
     1,
   );
-  assert.equal(await fs.readFile(human, "utf8"), "only human");
+  const moved = snapshot.entries.find(e=>e.key===keys[0]);
+  assert.equal(await fs.readFile(path.join(root,moved.directory,path.basename(human)), "utf8"), "only human");
 });
 test("local reference, relocate by hash, upgrade to copy, reject conflicting PDF", async () => {
   const root = await fixture(),
@@ -431,4 +432,165 @@ test("concurrent writers, damaged files, material drift and README recovery", as
   assert.equal(result.warnings.length, 1);
   assert.equal(result.summary.added, 1);
   assert.equal((await catalog(root)).entries.length, 3);
+});
+
+test("folder tree survives groups.json, external moves, same-name branches and empty groups", async () => {
+  const root = await fixture();
+  const papers = path.join(root, "literature", "papers");
+  const parent = await group(root, "Systems");
+  await write(path.join(papers, "Systems", "Memory", "Shared", "one", "record.json"), '{"title":"Example"}');
+  await write(path.join(papers, "Other", "Shared", "two", "paper.pdf"), pdf("two"));
+  await fs.mkdir(path.join(papers, "Empty"));
+  const before = await catalog(root);
+  assert.equal(before.entries.length, 2);
+  assert.equal(before.collections.find((g) => g.name === "Empty").keys.length, 0);
+  assert.deepEqual(
+    selectGroups(before, [parent]).map((p) => p.key),
+    ["one"],
+  );
+  assert.equal(selectGroups(await catalog(root, false), [parent]).length, 0);
+  assert.throws(() => selectGroups(before, ["Shared"]), /同名/);
+  const child = before.collections.find((g) => g.folder === "Systems/Memory/Shared");
+  assert.deepEqual(
+    selectGroups(before, [child.folder]).map((p) => p.key),
+    ["one"],
+  );
+  await mutateGroup(root, { action: "rename", id: parent, name: "Hardware" });
+  await fs.rename(path.join(papers, "Hardware/Memory/Shared/one"), path.join(papers, "Other/Shared/one"));
+  await fs.mkdir(path.join(papers, "Systems"));
+  const after = await catalog(root);
+  assert.equal(selectGroups(after, [parent]).length, 0);
+  assert.equal(selectGroups(after, ["Other/Shared"]).length, 2);
+  assert.equal(after.collections.find((g) => g.id === child.id).folder, "Hardware/Memory/Shared");
+});
+
+test("loose PDFs are visible without writes; preparing one isolates reports and preserves original bytes", async () => {
+  const root = await fixture(),
+    folder = path.join(root, "literature/papers");
+  const file = await write(path.join(folder, "散放 论文.PDF"), pdf("loose"));
+  const nested = await write(path.join(folder, "A/B/散放 论文.pdf"), pdf("other"));
+  const scan = await catalog(root, true, true);
+  assert.equal(scan.counts.withPdf, 2);
+  assert.equal(scan.issues.length, 0);
+  assert.equal(new Set(scan.entries.map((p) => p.key)).size, 2);
+  assert.deepEqual((await fs.readdir(folder)).sort(), ["A", "散放 论文.PDF"]);
+  const p = scan.entries.find((e) => !e.group);
+  assert.equal(p.name, "散放 论文");
+  assert.ok(p.facts.sha256);
+  await assert.rejects(recordAt(root, p), /prepare/);
+  const invoke = (pdfPath) =>
+    libraryAction({ workspaceRoot: root, scopeId: root }, "library.prepare", {
+      scopeId: root,
+      key: p.key,
+      pdfPath,
+    });
+  await assert.rejects(invoke("stale.pdf"), /变化/);
+  const ready = await invoke(p.directory + "/" + p.looseFile);
+  assert.equal(ready.organized, true);
+  const dir = path.join(root, ready.directory);
+  assert.deepEqual(await fs.readFile(path.join(dir, "paper.pdf")), pdf("loose"));
+  assert.deepEqual(await fs.readFile(nested), pdf("other"));
+  await assert.rejects(fs.stat(file), { code: "ENOENT" });
+  await write(path.join(dir, "report-human.md"), "human");
+  assert.equal(cli(["library", "prepare", p.key, "--root", root]).organized, false);
+  const listed = cli(["library", "list", "--root", root]).entries.find((e) => e.looseFile);
+  assert.equal(listed.pdfPath, "literature/papers/A/B/散放 论文.pdf");
+  assert.equal(cli(["library", "prepare", listed.key, "--root", root]).organized, true);
+  assert.equal((await catalog(root)).entries.length, 2);
+  assert.equal(await fs.readFile(path.join(dir, "report-human.md"), "utf8"), "human");
+});
+
+test("physical ingest, relocate, delete and rollback preserve records and notes", async () => {
+  const root = await fixture();
+  const parent = await group(root, "Parent");
+  const target = await group(root, "Child", { parent });
+  const rows = ["One", "Two"].map((title) => ({ data: { title, doi: "10.1234/" + title } }));
+  const ingested = await ingest(root, rows, { groups: [target, parent] });
+  assert.equal(ingested.summary.added, 2);
+  const [a, b] = ingested.results.map((r) => r.key);
+  const papers = path.join(root, "literature/papers");
+  const from = path.join(papers, "Parent", "Child");
+  assert.equal(path.join(root, ingested.results[0].directory), path.join(from, a));
+  await write(path.join(from, a, "report-human.md"), "keep");
+  const dest = await group(root, "Target");
+  await write(path.join(papers, "Target", b), "conflict");
+  const move = () => mutateGroup(root, { action: "relocate", id: dest, keys: [a, b] });
+  await assert.rejects(move(), /未覆盖/);
+  assert.equal(await fs.readFile(path.join(from, a, "report-human.md"), "utf8"), "keep");
+  assert.equal(await fs.readFile(path.join(papers, "Target", b), "utf8"), "conflict");
+  await fs.unlink(path.join(papers, "Target", b));
+  await move();
+  assert.equal(selectGroups(await catalog(root), [target]).length, 0);
+  await mutateGroup(root, { action: "delete", id: dest });
+  assert.equal(await fs.readFile(path.join(papers, a, "report-human.md"), "utf8"), "keep");
+  await assert.rejects(group(root, "../escape"), /无效目录/);
+  const nested = await ingest(root, [{ data: { title: "Nested", doi: "10.1234/new" } }], { folder: "A/B/C" });
+  assert.equal((await catalog(root)).entries.find((e) => e.key === nested.results[0].key).group, "A/B/C");
+});
+
+test("selected export preserves order, deduplicates keys and warns on incomplete data", async () => {
+  const root = await fixture();
+  const papers = path.join(root, "literature/papers");
+  await write(
+    path.join(papers, "a/record.json"),
+    JSON.stringify({
+      title: "Sample",
+      authors: ["Mary Lane"],
+      year: 2024,
+      venue: "Test",
+      doi: "10.1234/test",
+      pmid: "12345",
+    }),
+  );
+  await write(path.join(papers, "b.pdf"), pdf("test"));
+  await write(path.join(papers, "exclude.pdf"), pdf("exclude"));
+  const run = (format, keys = ["b", "a", "a"]) =>
+    libraryAction({ workspaceRoot: root, scopeId: root }, "library.export", { scopeId: root, format, keys });
+  for (const format of ["ris", "bibtex", "nbib", "enw", "gb7714", "apa", "ieee"]) {
+    const r = await run(format);
+    assert.equal(r.count, 2);
+    assert.equal(r.incomplete, 1);
+    assert.match(r.content, /Sample/);
+    assert.doesNotMatch(r.content, /exclude|MISSING_/);
+    assert.match(r.content, /Lane|LANE/);
+    assert.equal(r.content.match(/Sample/g).length, 1);
+  }
+  assert.match((await run("gb7714")).content, /^\[1\] b\.\n\[2\] LANE M\. Sample\[J\]/);
+  await assert.rejects(run("ris", ["missing"]), /核对/);
+  await assert.rejects(run("ris", []));
+  await assert.rejects(run("invalid"));
+  assert.deepEqual((await fs.readdir(papers)).sort(), ["a", "b.pdf", "exclude.pdf"]);
+});
+
+test("legacy groups coexist with disk discovery and a reused path gets a distinct ID", async () => {
+  const root = await fixture(),
+    lib = path.join(root, "literature"),
+    papers = path.join(lib, "papers");
+  await write(
+    path.join(lib, "groups.json"),
+    JSON.stringify({
+      schemaVersion: 1,
+      groups: [{ kind: "manual", id: "legacy", name: "Old", members: ["first"] }],
+    }),
+  );
+  await write(path.join(papers, "first/record.json"), '{"title":"First"}');
+  await write(path.join(papers, "New/second/record.json"), '{"title":"Second"}');
+  await write(path.join(papers, "New/second/original.PDF"), pdf("s"));
+  const scan = await catalog(root);
+  const discovered = scan.collections.find((g) => g.folder === "New");
+  assert.equal(scan.entries.find((p) => p.key === "second").pdfFile, "original.PDF");
+  assert.equal(scan.counts.withPdf, 1);
+  assert.equal(selectGroups(scan, ["legacy"]).length, 1);
+  await mutateGroup(root, { action: "rename", id: discovered.id, name: "Renamed" });
+  await fs.mkdir(path.join(papers, "New"));
+  const after = await catalog(root);
+  assert.equal(selectGroups(after, ["New"]).length, 0);
+  assert.equal(selectGroups(after, [discovered.id]).length, 1);
+  const batch = await ingest(
+    root,
+    ["One", "Two"].map((title) => ({ data: { title, doi: "10.1234/" + title } })),
+    { groups: ["legacy"] },
+  );
+  assert.equal(batch.summary.added, 2);
+  for (const row of batch.results) assert.equal(path.basename(path.dirname(row.directory)), "Old");
 });

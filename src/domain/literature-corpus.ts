@@ -60,6 +60,10 @@ export interface LiteratureCorpusEntry {
   group: string | null;
   /** 相对课题工作区的目录，例如 literature/papers/packet-classification/arxiv-2408.04390 */
   directory: string;
+  /** 散放 PDF 的原始文件名，此时 directory 是所在分组，不能写入笔记。 */
+  looseFile?: string;
+  /** 论文目录中唯一的非标准文件名正文。 */
+  pdfFile?: string;
   groupNames?: string[];
   reference?: boolean;
   materialHash?: string | null;

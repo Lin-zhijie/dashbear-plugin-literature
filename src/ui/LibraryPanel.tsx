@@ -311,7 +311,7 @@ export function LibraryPanel({ bridge, scan, start, close, refresh }: Props) {
                 </select>
               </>
             )}
-            <label>加入普通组 · 可多选</label>
+            <label>加入普通组 · 首选组存放论文，其余组仅关联</label>
             <div className="lit-wrap">
               {manual.map((g) => (
                 <label key={g.id}>
@@ -320,7 +320,7 @@ export function LibraryPanel({ bridge, scan, start, close, refresh }: Props) {
                     checked={groups.includes(g.id)}
                     onChange={() => setGroups(toggle(groups, g.id))}
                   />
-                  {g.name}
+                  {g.folder ?? g.name}
                 </label>
               ))}
               {!manual.length && (
@@ -428,7 +428,8 @@ export function LibraryPanel({ bridge, scan, start, close, refresh }: Props) {
               {scan.collections.map((g) => (
                 <option key={g.id} value={g.id}>
                   {g.kind === "smart" ? "智能 · " : ""}
-                  {g.name} ({g.keys.length})
+                  {g.kind === "manual" ? (g.folder ?? g.name) : g.name} (
+                  {g.keys.length})
                 </option>
               ))}
             </select>
@@ -448,7 +449,7 @@ export function LibraryPanel({ bridge, scan, start, close, refresh }: Props) {
                   .filter((g) => g.id !== selected)
                   .map((g) => (
                     <option key={g.id} value={g.id}>
-                      父组 · {g.name}
+                      父组 · {g.folder ?? g.name}
                     </option>
                   ))}
               </select>
@@ -513,9 +514,15 @@ export function LibraryPanel({ bridge, scan, start, close, refresh }: Props) {
                         : setConfirm(true)
                     }
                   >
-                    {confirm ? "确认删组，保留论文" : "删除分组"}
+                    {confirm ? "确认删组，内容上移一级" : "删除分组"}
                   </button>
                 </div>
+                {active.kind === "manual" && (
+                  <small>
+                    加入时，未分组论文移入此目录，已有目录的论文仅增加关联。移动会更改实际存放位置。移出主组后论文回到
+                    papers 根目录。
+                  </small>
+                )}
                 {active.kind === "smart" ? (
                   <small>
                     智能组会按条件更新。{JSON.stringify(active.all)}
@@ -528,6 +535,13 @@ export function LibraryPanel({ bridge, scan, start, close, refresh }: Props) {
                       onClick={() => void task(() => edit("add"))}
                     >
                       加入 {checked.length} 篇
+                    </button>
+                    <button
+                      className="db-btn"
+                      disabled={!checked.length}
+                      onClick={() => void task(() => edit("relocate"))}
+                    >
+                      移动到此目录
                     </button>
                     <button
                       className="db-btn"
@@ -572,7 +586,8 @@ export function LibraryPanel({ bridge, scan, start, close, refresh }: Props) {
                         />
                       )}
                       {p.name || p.key}{" "}
-                      {activeKeys.has(p.key) && <small>已归组</small>}
+                      {activeKeys.has(p.key) && <small>已归组</small>}{" "}
+                      {p.group && <small>{p.group}</small>}
                     </label>
                   ))}
                   {papers.length > visible && (
@@ -621,7 +636,7 @@ export function LibraryPanel({ bridge, scan, start, close, refresh }: Props) {
         )}
       </fieldset>
       <footer role="status">
-        {busy || message || "每篇论文只存一份。分组变动不会移动正文或笔记。"}
+        {busy || message || "移动论文或更改分组目录时，正文和笔记会一起移动。"}
       </footer>
     </dialog>
   );

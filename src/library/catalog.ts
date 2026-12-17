@@ -6,8 +6,22 @@ import {
 } from "../core/literature-corpus.js";
 import { syncLiteratureReadmeContent } from "../core/literature-readme.js";
 import type { LiteratureCorpusScan as Scan } from "../domain/literature-corpus.js";
-import { atomic, json, locked, readOptional, within } from "./storage.js";
-import { editGroups, evaluate, findGroup, loadGroups } from "./groups.js";
+import {
+  atomic,
+  json,
+  locked,
+  segment,
+  readOptional,
+  within,
+} from "./storage.js";
+import { applyGroupFolders } from "./folders.js";
+import {
+  groupEdit,
+  editGroups,
+  evaluate,
+  findGroup,
+  loadGroups,
+} from "./groups.js";
 import { downloadProgress } from "./downloads.js";
 
 export async function scanLibrary(root: string, opts: ScanCorpusOptions = {}) {
@@ -22,7 +36,12 @@ export async function catalog(root: string, children = true, hash = false) {
   for (const p of scan.entries) p.groupNames = [];
   const collections = groups.map((g) => {
     const keys = [...sets.get(g.id)!];
-    for (const k of keys) map.get(k)?.groupNames?.push(g.name);
+    // Parent totals include descendants, but paper labels show only direct paths.
+    for (const k of g.kind === "manual" ? g.members : keys) {
+      map
+        .get(k)
+        ?.groupNames?.push(g.kind === "manual" ? (g.folder ?? g.name) : g.name);
+    }
     return { ...g, keys };
   });
   return {
@@ -68,8 +87,11 @@ export async function mutateGroup(root: string, cmd: unknown) {
   return locked(root, async () => {
     const scan = await scanLibrary(root);
     const book = await loadGroups(root, scan);
-    const group = editGroups(book.groups, scan.entries, cmd);
-    await book.save();
+    const input = groupEdit.parse(cmd);
+    const group = editGroups(book.groups, scan.entries, input);
+    if (group.kind === "manual")
+      await applyGroupFolders(root, scan, book.groups, group, input, book.save);
+    else await book.save();
     const warnings: string[] = [];
     await syncSnapshot(root).catch((e) =>
       warnings.push("分组已保存，索引需刷新 " + String(e)),
@@ -78,6 +100,8 @@ export async function mutateGroup(root: string, cmd: unknown) {
   });
 }
 export async function recordAt(root: string, entry: Scan["entries"][number]) {
+  if (entry.looseFile)
+    throw new Error("请先用 library prepare 整理论文 " + entry.key);
   const target = await within(root, entry.directory, "record.json");
   const raw = await readOptional(target);
   const record: Record<string, unknown> =
@@ -98,5 +122,64 @@ export async function locate(root: string, key: string, file: string) {
     record.material = await rememberSource(file, hash);
     await atomic(target, json(record), raw);
     return { key, located: true };
+  });
+}
+
+/** Prepare only the selected loose PDF. Never use the shared group directory for reports. */
+export async function prepareReading(
+  root: string,
+  key: string,
+  expectedFile?: string,
+) {
+  return locked(root, async () => {
+    const scan = await scanLibrary(root);
+    const paper = scan.entries.find((p) => p.key === key);
+    if (
+      !paper ||
+      scan.issues.some((i) => i.key === key && i.kind === "duplicate_key")
+    )
+      throw new Error("论文不存在或 key 重复，请刷新");
+    if (!paper.looseFile) {
+      if (expectedFile) throw new Error("论文位置已变化，请刷新");
+      return { key, directory: paper.directory, organized: false };
+    }
+    if (
+      expectedFile &&
+      expectedFile !== paper.directory + "/" + paper.looseFile
+    )
+      throw new Error("论文位置已变化，请刷新");
+    const file = await within(root, paper.directory, paper.looseFile);
+    const dir = await within(root, paper.directory, segment(key));
+    await fs.mkdir(dir);
+    const pdf = path.join(dir, "paper.pdf");
+    const record = path.join(dir, "record.json");
+    let linked = false,
+      written = false;
+    try {
+      await fs.link(file, pdf);
+      linked = true;
+      await fs.writeFile(
+        record,
+        json({ schemaVersion: 2, key, title: paper.name }),
+        { flag: "wx" },
+      );
+      written = true;
+      await fs.unlink(file);
+    } catch (error) {
+      if (written) await fs.unlink(record);
+      if (linked) await fs.unlink(pdf);
+      await fs.rmdir(dir);
+      throw error;
+    }
+    const warnings: string[] = [];
+    await syncSnapshot(root).catch((e) =>
+      warnings.push("论文已整理，索引需刷新 " + String(e)),
+    );
+    return {
+      key,
+      directory: paper.directory + "/" + key,
+      organized: true,
+      warnings,
+    };
   });
 }

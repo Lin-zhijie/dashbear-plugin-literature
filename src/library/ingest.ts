@@ -22,6 +22,7 @@ import {
 import { readSinglePaper } from "../core/literature-corpus.js";
 import { atomic, digest, json, locked, segment, within } from "./storage.js";
 import { normalizeItem, rememberSource, type Source } from "./import.js";
+import { folderOf, folderParts, withFolders } from "./folders.js";
 import { assign, findGroup, loadGroups, suggest } from "./groups.js";
 import { recordAt, scanLibrary, syncSnapshot } from "./catalog.js";
 import { isPendingDownload } from "./downloads.js";
@@ -164,7 +165,7 @@ async function one(
 ) {
   if (source.error) throw new Error(source.error);
   const item = normalizeItem(source.data);
-  if (opts.folder) segment(opts.folder);
+  if (opts.folder) opts.folder.split("/").forEach(segment);
   const expect = {
     ...(item.doi ? { doi: item.doi } : {}),
     ...(item.title ? { title: item.title } : {}),
@@ -275,21 +276,22 @@ async function one(
         )
       )
         throw new Error("需要先处理重复目录或记录异常 " + key);
-      const dir = old
+      const groupBook = await loadGroups(root, scan);
+      const primary = opts.groups[0]
+        ? findGroup(groupBook.groups, opts.groups[0])
+        : undefined;
+      const folder =
+        opts.folder ||
+        (primary ? folderOf(groupBook.groups, primary) : undefined);
+      let dir = old
         ? await within(root, old.directory)
         : await within(
             root,
             "literature",
             "papers",
-            ...(opts.folder ? [segment(opts.folder)] : []),
+            ...(folder ? folderParts(folder, scan) : []),
             key,
           );
-      const groupBook = await loadGroups(root, scan);
-      if (
-        opts.folder &&
-        scan.entries.some((p) => p.key === opts.folder && !p.group)
-      )
-        throw new Error("实体目录已用于论文");
       const before = old
         ? await recordAt(root, old)
         : {
@@ -299,7 +301,9 @@ async function one(
           };
       if (old && hash && (old.files.pdf || old.reference)) {
         const last = old.files.pdf
-          ? digest(await fs.readFile(await within(dir, "paper.pdf")))
+          ? digest(
+              await fs.readFile(await within(dir, old.pdfFile ?? "paper.pdf")),
+            )
           : old.materialHash;
         if (last !== hash)
           throw new Error("相同论文已有不同正文，保留原件 " + old.directory);
@@ -318,7 +322,7 @@ async function one(
         if (v != null && record[k] == null && v !== "") record[k] = v;
       record.schemaVersion ??= 2;
       record.key ??= key;
-      if (opts.folder && !old) record.group = opts.folder;
+
       if (attach) {
         const stat = external ? undefined : await fs.stat(tmp);
         record.material = external ?? {
@@ -405,7 +409,7 @@ async function one(
             root,
             dir,
             key,
-            old ? old.group : (opts.folder ?? null),
+            old ? old.group : (folder ?? null),
           );
           if (!updated) throw new Error("论文写入后被移走");
           if (old) scan.entries[scan.entries.indexOf(old)] = updated;
@@ -419,7 +423,27 @@ async function one(
             opts.groups,
             !old,
           );
-          if (added.length) await groupBook.save();
+          const paper = scan.entries.find((e) => e.key === key)!;
+          if (added.length || (primary && !paper.group)) {
+            const first = primary ?? findGroup(groupBook.groups, added[0]!);
+            await withFolders(root, scan, async (io) => {
+              if (!paper.group) {
+                const folder = folderOf(groupBook.groups, first);
+                await io.place(paper, folder);
+              }
+              if (
+                paper.group &&
+                first.kind === "manual" &&
+                folderOf(groupBook.groups, first) === paper.group
+              ) {
+                first.folder = paper.group;
+                if (!scan.groups.some((g) => g.name === paper.group))
+                  scan.groups.push({ name: paper.group, entries: 1 });
+              }
+              await groupBook.save();
+            });
+            dir = path.join(root, paper.directory);
+          }
         }
       } catch (error) {
         added = [];

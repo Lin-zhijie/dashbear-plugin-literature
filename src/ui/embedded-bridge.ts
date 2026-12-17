@@ -162,6 +162,10 @@ export class PostMessageHostBridge implements PluginHostBridge {
     return base + encodeAssetPath(relativePath);
   }
 
+  resolveWorkspaceImageUrl(relativePath: string): string {
+    return this.resolveAssetUrl(relativePath) + "?workspace-image=1";
+  }
+
   async openExternalUrl(url: string): Promise<void> {
     await this.request("openExternalUrl", { url });
   }
@@ -173,6 +177,9 @@ export class PostMessageHostBridge implements PluginHostBridge {
   };
 
   readonly host = {
+    openFile: (relativePath: string) => {
+      void this.request("host.openFile", { relativePath }).catch(error => this.ui.toast(String(error), "error"));
+    },
     openRun: (runId: string): void => {
       void this.request("host.openRun", { runId }).catch(() => undefined);
     },

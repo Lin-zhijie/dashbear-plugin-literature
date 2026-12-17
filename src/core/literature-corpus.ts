@@ -128,31 +128,83 @@ export async function scanLiteratureCorpus(
   }
 
   const groups: string[] = [];
-  const top = await listDirs(papersRoot);
-  const jobs: {dir:string; key:string; group:string|null; names:string[]}[]=[];
-  const directories=top.filter(d=>d.isDirectory());
-  for(let offset=0;offset<directories.length;offset+=16) {
-    const batch=directories.slice(offset,offset+16);
-    const listings=await Promise.all(batch.map(d=>listDirs(path.join(papersRoot,d.name))));
-    for(const [i,child] of batch.entries()){
-    const dir=path.join(papersRoot,child.name);
-    const names=listings[i]!;
-    if(names.some(n=>n.isFile() && KNOWN_FILES.some(f=>n.name===f))){
-      if(options.group===undefined) jobs.push({dir,key:child.name,group:null,names:names.filter(n=>n.isFile()).map(n=>n.name)});
-    }else{
-      groups.push(child.name);
-      if(options.group!==undefined && child.name!==options.group) continue;
-      for(const sub of names) if(sub.isDirectory()) jobs.push({dir:path.join(dir,sub.name),key:sub.name,group:child.name,names:[]});
+  type Job = { dir: string; key: string; group: string | null; names: string[]; looseFile?: string };
+  const jobs: Job[] = [],
+    loose: Job[] = [];
+  const queue = [papersRoot];
+  for (let offset = 0; offset < queue.length; ) {
+    const batch = queue.slice(offset, offset + 16);
+    offset += batch.length;
+    const listings = await Promise.all(batch.map(listDirs));
+    for (const [i, dir] of batch.entries()) {
+      const children = listings[i]!;
+      const names = children.filter((n) => n.isFile()).map((n) => n.name);
+      const relative = toPosix(path.relative(papersRoot, dir));
+      const folders = children.filter((n) => n.isDirectory() && !n.isSymbolicLink());
+      const managed =
+        relative &&
+        (names.some((n) => KNOWN_FILES.some((f) => n === f && f !== PAPER_FILE)) ||
+          (names.includes(PAPER_FILE) &&
+            !folders.length &&
+            names.filter((n) => /\.pdf$/i.test(n)).length === 1));
+      if (managed) {
+        jobs.push({
+          dir,
+          key: path.basename(dir),
+          group: toPosix(path.relative(papersRoot, path.dirname(dir))) || null,
+          names,
+        });
+        continue;
+      }
+      if (relative) groups.push(relative);
+      for (const child of folders) queue.push(path.join(dir, child.name));
+      for (const file of names)
+        if (/\.pdf$/i.test(file)) {
+          const stem = file
+            .slice(0, -4)
+            .replace(/[<>:"/\\|?*\x00-\x1f]/g, "-")
+            .trim()
+            .slice(0, 110)
+            .replace(/^\.+|[. ]+$/g, "");
+          loose.push({ dir, key: stem || "pdf", group: relative || null, names: [], looseFile: file });
+        }
     }
   }
+  // Reserve existing keys first, including empty folders. A new paper must never absorb another folder.
+  const reserved = new Set(
+    [...jobs.map((j) => j.key), ...groups.map((g) => path.posix.basename(g))].map((k) => k.toLowerCase()),
+  );
+  for (const job of loose) {
+    const base = job.key;
+    let suffix = 2;
+    while (reserved.has(job.key.toLowerCase()) || /^(con|nul|aux|prn|lpt\d|com\d)(\.|$)/i.test(job.key))
+      job.key = "pdf-" + base + "-" + suffix++;
+    reserved.add(job.key.toLowerCase());
+    jobs.push(job);
   }
-  jobs.sort((a,b)=>(a.group??"").localeCompare(b.group??"")||a.key.localeCompare(b.key));
-  for(let i=0;i<jobs.length;i+=16){
-    const chunk=jobs.slice(i,i+16);
-    const names=await Promise.all(chunk.map(async job=>job.group===null?job.names:
-      (await listDirs(job.dir)).filter(n=>n.isFile()).map(n=>n.name)));
-    const results=await Promise.all(chunk.map((j,k)=>readPaperDirectory(workspaceRoot,j.dir,j.key,j.group,options,issues,seen,names[k]!)));
-    for(const entry of results) if(entry) entries.push(entry);
+  jobs.sort((a, b) => (a.group ?? "").localeCompare(b.group ?? "") || a.key.localeCompare(b.key));
+  const inScope = (group: string | null) =>
+    !options.group || group === options.group || !!group?.startsWith(options.group + "/");
+  const selected = jobs.filter((j) => inScope(j.group));
+  for (let i = 0; i < selected.length; i += 16) {
+    const results = await Promise.all(
+      selected
+        .slice(i, i + 16)
+        .map((j) =>
+          readPaperDirectory(
+            workspaceRoot,
+            j.dir,
+            j.key,
+            j.group,
+            options,
+            issues,
+            seen,
+            j.names,
+            j.looseFile,
+          ),
+        ),
+    );
+    for (const entry of results) if (entry) entries.push(entry);
   }
   const visible = options.round === undefined
     ? entries
@@ -167,8 +219,16 @@ export async function scanLiteratureCorpus(
     return left.key.localeCompare(right.key);
   });
 
+  const groupCounts = new Map<string,number>();
   const roundCounts = new Map<number, number>();
   for (const entry of visible) {
+    if (entry.group) {
+      let parent = "";
+      for (const part of entry.group.split("/")) {
+        parent = parent ? parent + "/" + part : part;
+        groupCounts.set(parent,(groupCounts.get(parent) ?? 0)+1);
+      }
+    }
     const r = entry.provenance.surveyRound;
     if (r !== null) roundCounts.set(r, (roundCounts.get(r) ?? 0) + 1);
   }
@@ -186,9 +246,7 @@ export async function scanLiteratureCorpus(
       withHumanReport: visible.filter(entry => entry.files.humanReport).length,
       withoutRecord: visible.filter(entry => !entry.files.record).length,
     },
-    groups: groups
-      .map(name => ({ name, entries: visible.filter(entry => entry.group === name).length }))
-      .filter(group => group.entries > 0),
+    groups: groups.filter(inScope).map(name => ({ name, entries: groupCounts.get(name) ?? 0 })),
     rounds,
     entries: visible,
     issues,
@@ -208,10 +266,15 @@ async function readPaperDirectory(
   issues: LiteratureCorpusIssue[],
   seen: Map<string, string>,
   names: string[],
+  looseFile?: string,
 ): Promise<LiteratureCorpusEntry | undefined> {
   const relative = toPosix(path.relative(workspaceRoot, paperDir));
   const present: Record<string, boolean> = {};
   for (const name of KNOWN_FILES) present[name] = names.includes(name);
+  const pdfNames = names.filter(n=>/\.pdf$/i.test(n));
+  const pdfFile = !looseFile && !present[PAPER_FILE] && pdfNames.length===1 ? pdfNames[0] : undefined;
+  const filename = looseFile ?? pdfFile ?? PAPER_FILE;
+  if (looseFile || pdfFile) present[PAPER_FILE] = true;
   if (!KNOWN_FILES.some(name => present[name])) return undefined;
 
   const previous = seen.get(key);
@@ -230,7 +293,7 @@ async function readPaperDirectory(
     } catch (error) {
       issues.push({ key, kind: "record_unreadable", detail: error instanceof Error ? error.message : String(error) });
     }
-  } else {
+  } else if (!looseFile) {
     issues.push({ key, kind: "record_missing", detail: "目录内没有 record.json，名称、类别、简介与关键信息无法提供" });
   }
 
@@ -245,10 +308,10 @@ async function readPaperDirectory(
   if (!present[AI_REPORT_FILE]) missing.push(AI_REPORT_FILE);
   if (!present[HUMAN_REPORT_FILE]) missing.push(HUMAN_REPORT_FILE);
 
-  const pdfStat=present[PAPER_FILE]?await fs.lstat(path.join(paperDir,PAPER_FILE)).catch(()=>null):null;
+  const pdfStat=present[PAPER_FILE]?await fs.lstat(path.join(paperDir,filename)).catch(()=>null):null;
   const pdfBytes=pdfStat?.isFile()?pdfStat.size:null;
   const sha256 = options.computeHashes === true && pdfBytes !== null
-    ? createHash("sha256").update(await fs.readFile(path.join(paperDir, PAPER_FILE))).digest("hex")
+    ? createHash("sha256").update(await fs.readFile(path.join(paperDir, filename))).digest("hex")
     : undefined;
 
   const evidence = record.evidence as Record<string, unknown> | undefined;
@@ -263,7 +326,9 @@ async function readPaperDirectory(
     key,
     group,
     directory: relative,
-    name: asString(record.title),
+    ...(looseFile ? {looseFile} : {}),
+    ...(pdfFile ? {pdfFile} : {}),
+    name: asString(record.title) ?? looseFile?.slice(0,-4) ?? null,
     reference: (record.material as {kind?:string}|undefined)?.kind==="reference",
     materialHash,
     category: declared,

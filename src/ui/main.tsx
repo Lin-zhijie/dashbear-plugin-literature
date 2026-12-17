@@ -9,6 +9,7 @@ import React from "react";
 import { createRoot } from "react-dom/client";
 import "./styles/tokens.css";
 import "./styles/base.css";
+import "@dashbear/document-kit/styles.css";
 import { LiteratureEmbeddedRoot } from "./embedded-root.js";
 import { LiteratureStandaloneApp } from "./standalone/main.js";
 

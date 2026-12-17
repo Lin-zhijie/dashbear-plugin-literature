@@ -1,14 +1,40 @@
 import path from "node:path";
+import { readFileSync, realpathSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import react from "@vitejs/plugin-react";
-import { defineConfig } from "vite";
+import { defineConfig, normalizePath } from "vite";
 
 const pkgRoot = path.dirname(fileURLToPath(import.meta.url));
+const host = process.env.DASHBEAR_HOST_PACKAGES;
+const name = "@dashbear/document-kit";
+const origin = host ? "host" : "standalone";
+// Resolve the chosen package once, including its CSS and subpath exports.
+// A host build must fail clearly if the supplied source is incomplete.
+const root = realpathSync(host ? path.resolve(host, "document-kit") : path.join(pkgRoot, "node_modules", name));
+const kit = JSON.parse(readFileSync(path.join(root, "package.json"), "utf8"));
+if (kit.name !== name) throw Error("文档组件包名称错误 " + root);
+if (!/^0\.1\.\d+$/.test(kit.version)) throw Error("文献台需要 @dashbear/document-kit 0.1.x，当前版本 " + kit.version);
+const alias = Object.entries(kit.exports as Record<string, string>).map(([key, entry]) => ({
+  find: name + key.slice(1),
+  replacement: normalizePath(path.resolve(root, entry)),
+})).sort((a, b) => b.find.length - a.find.length);
 
 export default defineConfig({
   root: pkgRoot,
   base: "./",
-  plugins: [react()],
+  resolve: { alias, dedupe: ["react", "react-dom"] },
+  plugins: [react(), {
+    name: "document-kit-source",
+    generateBundle() {
+      const ids = [...this.getModuleIds()].map(normalizePath);
+      if (!ids.includes(normalizePath(path.resolve(root, kit.exports["."])))) {
+        this.error("未从选定的文档组件包构建");
+      }
+      const source = JSON.stringify({ name, version: kit.version, origin });
+      this.emitFile({ type: "asset", fileName: "document-kit.json", source });
+      console.log("DocumentKit", origin, kit.version);
+    },
+  }],
   build: {
     outDir: path.resolve(pkgRoot, "dist-ui"),
     emptyOutDir: true,

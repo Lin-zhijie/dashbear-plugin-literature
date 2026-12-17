@@ -12,6 +12,7 @@ import {
   catalog,
   locate,
   mutateGroup,
+  prepareReading,
   recordAt,
   selectGroups,
   syncSnapshot,
@@ -192,7 +193,7 @@ async function main(): Promise<Record<string, unknown>> {
       words.length >
         (sub === "rename" ? 4 : ["suggest", "list"].includes(sub!) ? 2 : 3)) ||
     (cmd === "library" &&
-      words.length > (["show", "locate"].includes(sub!) ? 3 : 2))
+      words.length > (["show", "locate", "prepare"].includes(sub!) ? 3 : 2))
   )
     throw new Error(help);
   if (
@@ -291,6 +292,8 @@ async function main(): Promise<Record<string, unknown>> {
         saved: true,
         entries: (await syncSnapshot(root)).entries,
       }));
+    if (sub === "prepare")
+      return prepareReading(root, requireValue(id ?? many("key")[0], "key"));
     if (sub === "locate")
       return locate(
         root,
@@ -329,13 +332,17 @@ async function main(): Promise<Record<string, unknown>> {
     if (sub === "show") {
       const paper = scan.entries.find((e) => e.key === (id ?? many("key")[0]));
       if (!paper) throw new Error("未找到论文");
-      const { record } = await recordAt(root, paper);
+      const { record } = paper.looseFile
+        ? { record: null }
+        : await recordAt(root, paper);
       return {
         paper,
         record,
         ...(paper.reference
           ? {
-              source: await resolveReference(record.material).catch(() => null),
+              source: await resolveReference(record?.material).catch(
+                () => null,
+              ),
             }
           : {}),
       };
@@ -378,7 +385,9 @@ async function main(): Promise<Record<string, unknown>> {
             .toLowerCase()
             .includes(String(flags.query).toLowerCase())),
     );
-    const hits = flags.pendingDownloads ? scope.filter(isPendingDownload) : scope;
+    const hits = flags.pendingDownloads
+      ? scope.filter(isPendingDownload)
+      : scope;
     const offset = Number(flags.offset ?? 0),
       limit = Number(flags.limit ?? 20);
     return {
@@ -387,32 +396,40 @@ async function main(): Promise<Record<string, unknown>> {
       downloadProgress: downloadProgress(scope),
       offset,
       limit,
-      nextOffset: limit > 0 && offset + limit < hits.length ? offset + limit : null,
+      nextOffset:
+        limit > 0 && offset + limit < hits.length ? offset + limit : null,
       issues: scan.issues,
       warnings: scan.warnings,
-      entries: hits
-        .slice(offset, offset + limit)
-        .map((p) => ({
-          key: p.key,
-          title: p.name,
-          directory: p.directory,
-          groups: p.groupNames,
-          files: p.files,
-          reference: p.reference,
-          identity: p.facts.identityStatus,
-          pendingDownload: isPendingDownload(p),
-          ...(flags.pendingDownloads ? {
-            targetPath: p.directory + "/paper.pdf",
-            surveyRound: p.provenance.surveyRound,
-            doi: p.keyInfo.doi,
-            arxivId: p.keyInfo.arxivId,
-            pmid: p.keyInfo.pmid,
-            url: p.keyInfo.url,
-            downloadStatus: p.facts.downloadStatus,
-            checkedAt: p.facts.checkedAt,
-            reviewCandidate: p.facts.reviewCandidate,
-          } : {}),
-        })),
+      entries: hits.slice(offset, offset + limit).map((p) => ({
+        key: p.key,
+        title: p.name,
+        directory: p.directory,
+        ...(p.looseFile ? { looseFile: p.looseFile } : {}),
+        ...(p.files.pdf
+          ? {
+              pdfPath:
+                p.directory + "/" + (p.looseFile ?? p.pdfFile ?? "paper.pdf"),
+            }
+          : {}),
+        groups: p.groupNames,
+        files: p.files,
+        reference: p.reference,
+        identity: p.facts.identityStatus,
+        pendingDownload: isPendingDownload(p),
+        ...(flags.pendingDownloads
+          ? {
+              targetPath: p.directory + "/paper.pdf",
+              surveyRound: p.provenance.surveyRound,
+              doi: p.keyInfo.doi,
+              arxivId: p.keyInfo.arxivId,
+              pmid: p.keyInfo.pmid,
+              url: p.keyInfo.url,
+              downloadStatus: p.facts.downloadStatus,
+              checkedAt: p.facts.checkedAt,
+              reviewCandidate: p.facts.reviewCandidate,
+            }
+          : {}),
+      })),
     };
   }
 

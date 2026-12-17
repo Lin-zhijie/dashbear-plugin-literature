@@ -1,3 +1,7 @@
+import {
+  exportLiteratureRecords,
+  formatReferences,
+} from "../core/literature-export.js";
 import { randomUUID } from "node:crypto";
 import path from "node:path";
 import fs from "node:fs/promises";
@@ -6,6 +10,7 @@ import type { WorkspaceScope } from "../types/plugin-contract.js";
 import {
   catalog,
   mutateGroup,
+  prepareReading,
   recordAt,
   scanLibrary,
 } from "../library/catalog.js";
@@ -96,6 +101,57 @@ export async function libraryAction(
       if (scans.get(root) === pending) scans.delete(root);
     }
   }
+  if (action === "library.export") {
+    const format = z
+      .enum(["bibtex", "ris", "nbib", "enw", "gb7714", "apa", "ieee"])
+      .parse(input.format);
+    const keys = [...new Set(z.array(z.string()).min(1).parse(input.keys))];
+    const scan = await scanLibrary(root);
+    const entries = new Map(scan.entries.map((p) => [p.key, p]));
+    const invalid = new Set(
+      scan.issues
+        .filter(
+          (i) => i.kind === "duplicate_key" || i.kind === "record_unreadable",
+        )
+        .map((i) => i.key),
+    );
+    const records: Record<string, unknown>[] = [];
+    let incomplete = 0;
+    for (const key of keys) {
+      const p = entries.get(key);
+      if (!p || invalid.has(key))
+        throw new Error("请刷新并核对论文记录 " + key);
+      const record = p.files.record ? (await recordAt(root, p)).record : {};
+      if (
+        !p.files.record ||
+        !p.name ||
+        !p.keyInfo.year ||
+        !p.keyInfo.authors.length ||
+        (format === "nbib" && !p.keyInfo.pmid)
+      )
+        incomplete++;
+      records.push({ ...record, title: p.name || p.key });
+    }
+    const content =
+      format === "gb7714" || format === "apa" || format === "ieee"
+        ? formatReferences(records, format)
+        : exportLiteratureRecords(records, format).content;
+    const ext = {
+      bibtex: "bib",
+      ris: "ris",
+      nbib: "nbib",
+      enw: "enw",
+      gb7714: "txt",
+      apa: "txt",
+      ieee: "txt",
+    }[format];
+    return {
+      content,
+      filename: "references-" + format + "." + ext,
+      incomplete,
+      count: records.length,
+    };
+  }
   if (action === "library.reference") {
     const entry = (await scanLibrary(root)).entries.find(
       (e) => e.key === input.key,
@@ -132,6 +188,17 @@ export async function libraryAction(
     };
   }
   invalidate(root);
+  if (action === "library.prepare") {
+    try {
+      return await prepareReading(
+        root,
+        z.string().parse(input.key),
+        z.string().parse(input.pdfPath),
+      );
+    } finally {
+      invalidate(root);
+    }
+  }
   if (action === "library.group") return mutateGroup(root, input);
   if (action === "library.upload.start") {
     const id = randomUUID(),

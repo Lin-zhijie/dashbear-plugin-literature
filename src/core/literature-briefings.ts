@@ -1,4 +1,4 @@
-import { promises as fs } from "node:fs";
+import { promises as fs, type Stats } from "node:fs";
 import path from "node:path";
 
 export interface LiteratureBriefingEntry {
@@ -42,38 +42,18 @@ function extractTitleAndExcerpt(content: string, fallback: string): { title: str
   return { title, excerpt };
 }
 
-/**
- * 只读扫描 <workspace>/literature/briefings/ 下的领域简报：
- * 支持直接放置 `<slug>.md` 或目录 `<slug>/briefing.md`（或 `<slug>/README.md`）。
- */
-export async function scanLiteratureBriefings(workspaceRoot: string): Promise<LiteratureBriefingsScan> {
+// 计数和列表共用入口规则。目录型报告只认第一个匹配的入口，附件不参与计数。
+async function findBriefingFiles(workspaceRoot: string) {
   const briefingsRoot = path.join(workspaceRoot, "literature", "briefings");
-  const exists = await fs.stat(briefingsRoot).then(stat => stat.isDirectory(), () => false);
-  if (!exists) {
-    return {
-      briefingsRoot: toPosix(briefingsRoot),
-      exists: false,
-      entries: [],
-    };
-  }
-  const entries: LiteratureBriefingEntry[] = [];
-  const children = await fs.readdir(briefingsRoot, { withFileTypes: true }).catch(() => []);
+  const files: { slug: string; fullPath: string; stat?: Stats }[] = [];
+  const children = await fs.readdir(briefingsRoot, { withFileTypes: true }).catch((error: NodeJS.ErrnoException) => {
+    if (error.code === "ENOENT" || error.code === "ENOTDIR") return null;
+    throw error;
+  });
+  if (!children) return { briefingsRoot, exists: false, files };
   for (const child of children) {
     if (child.isFile() && child.name.toLowerCase().endsWith(".md") && child.name.toLowerCase() !== "readme.md") {
-      const fullPath = path.join(briefingsRoot, child.name);
-      const stat = await fs.stat(fullPath).catch(() => undefined);
-      if (!stat) continue;
-      const content = await fs.readFile(fullPath, "utf8").catch(() => "");
-      const slug = child.name.replace(/\.md$/i, "");
-      const { title, excerpt } = extractTitleAndExcerpt(content, slug);
-      entries.push({
-        slug,
-        title,
-        relativePath: toPosix(path.relative(workspaceRoot, fullPath)),
-        updatedAt: stat.mtime.toISOString(),
-        bytes: stat.size,
-        excerpt,
-      });
+      files.push({ slug: child.name.replace(/\.md$/i, ""), fullPath: path.join(briefingsRoot, child.name) });
     } else if (child.isDirectory()) {
       const dir = path.join(briefingsRoot, child.name);
       const candidates = ["briefing.md", "README.md", "index.md"];
@@ -81,25 +61,34 @@ export async function scanLiteratureBriefings(workspaceRoot: string): Promise<Li
         const fullPath = path.join(dir, candidate);
         const stat = await fs.stat(fullPath).catch(() => undefined);
         if (stat && stat.isFile()) {
-          const content = await fs.readFile(fullPath, "utf8").catch(() => "");
-          const { title, excerpt } = extractTitleAndExcerpt(content, child.name);
-          entries.push({
-            slug: child.name,
-            title,
-            relativePath: toPosix(path.relative(workspaceRoot, fullPath)),
-            updatedAt: stat.mtime.toISOString(),
-            bytes: stat.size,
-            excerpt,
-          });
+          files.push({ slug: child.name, fullPath, stat });
           break;
         }
       }
     }
   }
+  return { briefingsRoot, exists: true, files };
+}
+
+export async function countLiteratureBriefings(workspaceRoot: string): Promise<number> {
+  return (await findBriefingFiles(workspaceRoot)).files.length;
+}
+
+export async function scanLiteratureBriefings(workspaceRoot: string): Promise<LiteratureBriefingsScan> {
+  const { briefingsRoot, exists, files } = await findBriefingFiles(workspaceRoot);
+  const entries: LiteratureBriefingEntry[] = [];
+  for (const { slug, fullPath, stat: known } of files) {
+    const stat = known ?? await fs.stat(fullPath).catch(() => undefined);
+    if (!stat?.isFile()) continue;
+    const content = await fs.readFile(fullPath, "utf8").catch(() => "");
+    entries.push({
+      slug,
+      ...extractTitleAndExcerpt(content, slug),
+      relativePath: toPosix(path.relative(workspaceRoot, fullPath)),
+      updatedAt: stat.mtime.toISOString(),
+      bytes: stat.size,
+    });
+  }
   entries.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
-  return {
-    briefingsRoot: toPosix(briefingsRoot),
-    exists: true,
-    entries,
-  };
+  return { briefingsRoot: toPosix(briefingsRoot), exists, entries };
 }

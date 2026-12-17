@@ -297,7 +297,7 @@ export function exportLiteratureRecords(
         lines.push(`PMID- ${pmid}`);
       } else {
         warnings.push({ recordIndex: index, field: "pmid", reason: "missing" });
-        lines.push(`PMID- MISSING_${index + 1}`);
+        // Omit absent identifiers. A placeholder is not a PubMed identifier.
       }
       lines.push(`TI  - ${title ?? "Untitled"}`);
       for (const author of authors) {
@@ -366,4 +366,101 @@ export function exportLiteratureRecords(
     warnings,
     ...(format === "bibtex" ? { citationKeys } : {}),
   };
+}
+
+/** Plain-text bibliography for quick pasting. Omit missing fields, never guess publication data. */
+export function formatReferences(records: Record<string, unknown>[], style: "gb7714" | "apa" | "ieee") {
+  return (
+    records
+      .map((r, index) => {
+        const field = (v: unknown) =>
+          (typeof v === "number" ? String(v) : (asString(v) ?? "")).replace(/\s+/g, " ");
+        const title = field(r.title);
+        const authors = asAuthors(r.authors).map((a) => splitAuthorName(field(a)));
+        const names = authors.map(({ family, given }) => {
+          const initials = given
+            .split(/\s+/)
+            .filter(Boolean)
+            .map((n) => n[0]!.toUpperCase() + ".")
+            .join(" ");
+          if (!initials) return family;
+          if (style === "apa") return family + ", " + initials;
+          if (style === "ieee") return initials + " " + family;
+          return family.toUpperCase() + " " + initials.replace(/[. ]/g, "");
+        });
+        const year = asYear(r.year);
+        const venue = field(r.venue ?? r.journal),
+          volume = field(r.volume),
+          issue = field(r.issue),
+          pages = field(r.pages);
+        const doi = normalizeDoi(r.doi);
+        const link = doi ? "https://doi.org/" + doi : field(r.url);
+        const join = (fields: unknown[]) => fields.filter(Boolean).join(", ");
+        const sentence = (parts: string[]) =>
+          parts
+            .filter(Boolean)
+            .map((v) => (/[.!?]$/.test(v) ? v : v + "."))
+            .join(" ");
+        const number = "[" + (index + 1) + "] ";
+        const vol = volume + (issue ? "(" + issue + ")" : "");
+        const last = names.at(-1);
+        if (style === "apa") {
+          const author = names.length > 1 ? names.slice(0, -1).join(", ") + ", & " + last : last;
+          const date = "(" + (year ?? "n.d.") + ")";
+          return [
+            sentence([
+              author ? author + " " + date : title,
+              author ? title : date,
+              join([venue, vol, pages]),
+            ]),
+            link,
+          ]
+            .filter(Boolean)
+            .join(" ");
+        }
+        if (style === "ieee") {
+          const author =
+            names.length > 6
+              ? names[0] + " et al."
+              : names.length > 1
+                ? names.slice(0, -1).join(", ") + (names.length > 2 ? ", and " : " and ") + last
+                : last;
+          const info = join([
+            venue,
+            volume && "vol. " + volume,
+            issue && "no. " + issue,
+            pages && "pp. " + pages,
+            year,
+            doi ? "doi: " + doi : link,
+          ]);
+          return number + (author ? author + ", " : "") + "“" + title + (info ? ",” " + info + "." : ".”");
+        }
+        const type = bibtexEntryType(asString(r.publication_type ?? r.publicationType), venue, false);
+        const mark =
+          type === "inproceedings"
+            ? "[C]"
+            : type === "book" || type === "incollection"
+              ? "[M]"
+              : type === "misc"
+                ? "[EB/OL]"
+                : venue
+                  ? "[J]"
+                  : "";
+        const author =
+          names.length > 3
+            ? names.slice(0, 3).join(", ") + (/\p{Script=Han}/u.test(names[0]!) ? ", 等" : ", et al.")
+            : names.join(", ");
+        const info = join([venue, year, vol]);
+        return (
+          number +
+          sentence([
+            author,
+            title + mark,
+            info + (pages ? (info ? ": " : "") + pages : ""),
+            doi ? "DOI: " + doi : link,
+          ])
+        );
+      })
+      .join("\n") + "\n"
+  );
 }

@@ -5,7 +5,9 @@ const scopes = "root library";
 const metadata =
   "doi title year pmid arxivId url summary category surveyRound discoveredVia discoveredFrom discoveredInRun";
 const ingest = scopes + " group round folder dryRun input " + metadata;
-const list = scopes + " noChildren match group query doi round limit offset pendingDownloads";
+const list =
+  scopes +
+  " noChildren match group query doi round limit offset pendingDownloads";
 const group = scopes + " ";
 const definitions: Record<string, [string, string, string, string]> = {
   "guide bootstrap": [
@@ -95,7 +97,12 @@ const definitions: Record<string, [string, string, string, string]> = {
     ingest + " from mode",
     "--root . --from papers --dry-run",
   ],
-  "library list": ["浏览论文库", "查看下载进度，按分组或待下载状态分页", list, "--root . --pending-downloads"],
+  "library list": [
+    "浏览论文库",
+    "查看下载进度，按分组或待下载状态分页",
+    list,
+    "--root . --pending-downloads",
+  ],
   "library find": [
     "查找论文",
     "按关键词、标识、轮次或分组筛选",
@@ -107,6 +114,12 @@ const definitions: Record<string, [string, string, string, string]> = {
     "按 key 读取记录与实际位置",
     scopes + " key",
     "doi-10.1038-nature14539 --root .",
+  ],
+  "library prepare": [
+    "准备精读",
+    "将散放 PDF 整理到独立论文目录并返回位置",
+    scopes + " key",
+    "paper-key --root .",
   ],
   "library locate": [
     "重新定位原件",
@@ -164,6 +177,12 @@ const definitions: Record<string, [string, string, string, string]> = {
     group + "key",
     "图学习 --root . --key paper-key",
   ],
+  "group relocate": [
+    "移动论文",
+    "将所选论文实际移到此分组目录",
+    group + "key",
+    "图学习 --root . --key paper-key",
+  ],
   "group remove": [
     "移出分组",
     "从普通组移除成员，保留原件",
@@ -180,7 +199,7 @@ const descriptions: Record<string, string> = {
   from: "来源文件或目录",
   group: "分组名称或 ID，可重复",
   key: "论文目录键",
-  folder: "可选实体子目录",
+  folder: "可选的多层目录，如 系统/内存",
   rule: "智能条件 JSON 文件",
   auto: "自动归组条件 JSON 文件",
   alias: "匹配别名，可重复",
@@ -188,7 +207,8 @@ const descriptions: Record<string, string> = {
   round: "调研轮次",
   dryRun: "只预览，不下载或写入论文",
   metadataOnly: "仅保存书目",
-  pendingDownloads: "只列出待下载论文（无本地 PDF 且未登记外部引用），含来源、目标路径与上次检查信息",
+  pendingDownloads:
+    "只列出待下载论文（无本地 PDF 且未登记外部引用），含来源、目标路径与上次检查信息",
   mode: "reference 或 copy",
   match: "any 并集或 all 交集",
   noChildren: "不包含子组",
@@ -226,6 +246,7 @@ const required: Record<string, string[]> = {
   verify: ["file", "expect"],
   "group add": ["key"],
   "group remove": ["key"],
+  "group relocate": ["key"],
   "library locate": ["from"],
 };
 export const booleanFlags = new Set(

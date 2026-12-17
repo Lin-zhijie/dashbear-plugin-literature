@@ -23,13 +23,14 @@ const condition = z
 const rule = z.array(condition).min(1);
 const fields = {
   id: z.string().min(1),
-  name: z.string().trim().min(1).max(128),
+  name: z.string().trim().min(1).max(255),
   parentId: z.string().optional(),
 };
 const group = z.discriminatedUnion("kind", [
   z.object({
     ...fields,
     kind: z.literal("manual"),
+    folder: z.string().optional(),
     members: z.array(z.string()),
     aliases: z.array(z.string()).default([]),
     auto: rule.optional(),
@@ -44,6 +45,7 @@ export const groupEdit = z.object({
     "rename",
     "move",
     "add",
+    "relocate",
     "remove",
     "delete",
     "update",
@@ -57,8 +59,14 @@ export const groupEdit = z.object({
   auto: rule.nullable().optional(),
 });
 export function findGroup(groups: Group[], token: string) {
-  const g =
-    groups.find((g) => g.id === token) ?? groups.find((g) => g.name === token);
+  const byId = groups.find((g) => g.id === token);
+  if (byId) return byId;
+  const matches = groups.filter(
+    (g) => g.name === token || (g.kind === "manual" && g.folder === token),
+  );
+  if (matches.length > 1)
+    throw new Error("同名分组，请使用完整路径或 ID " + token);
+  const g = matches[0];
   if (!g) throw new Error("未找到组 " + token);
   return g;
 }
@@ -66,11 +74,21 @@ function validate(groups: Group[]) {
   const names = new Set<string>(),
     ids = new Set<string>();
   for (const g of groups) {
-    const name = g.name.toLowerCase();
-    if (g.id === "ungrouped" || name === "ungrouped" || name === "未分组")
+    if (
+      g.id === "ungrouped" ||
+      (g.kind === "manual" &&
+        !g.folder &&
+        ["未分组", "ungrouped"].includes(g.name.toLowerCase()))
+    )
       throw new Error("未分组为内置筛选");
-    if (names.has(name) || ids.has(g.id)) throw new Error("分组重复 " + g.name);
-    names.add(name);
+    const scoped = JSON.stringify([
+      g.parentId,
+      g.kind,
+      process.platform === "win32" ? g.name.toLowerCase() : g.name,
+    ]);
+    if (names.has(scoped) || ids.has(g.id))
+      throw new Error("分组重复 " + g.name);
+    names.add(scoped);
     ids.add(g.id);
     const seen = new Set([g.id]);
     let cursor: Group = g;
@@ -85,24 +103,64 @@ function validate(groups: Group[]) {
 export async function loadGroups(root: string, scan: Scan) {
   const target = await within(root, "literature", "groups.json");
   const raw = await readOptional(target);
-  const groups: Group[] =
-    raw === null
-      ? scan.groups.map(({ name }) => ({
-          id: "folder-" + digest(name).slice(0, 12),
-          name,
-          kind: "manual",
-          aliases: [],
-          members: scan.entries
-            .filter((e) => e.group === name)
-            .map((e) => e.key),
-        }))
-      : book.parse(JSON.parse(raw)).groups;
+  const stored = raw === null ? [] : book.parse(JSON.parse(raw)).groups;
+  // Only supplemental memberships are persisted. Rebuild primary memberships on every scan.
+  const folders = new Set(scan.groups.map((g) => g.name));
+  const groups = stored.filter(
+    (g) => g.kind !== "manual" || !g.folder || folders.has(g.folder),
+  );
+  const byPath = new Map<string, Group>();
+  const ids = new Set(groups.map((g) => g.id));
+  const members = new Map<string, string[]>();
+  for (const entry of scan.entries)
+    if (entry.group) {
+      if (!members.has(entry.group)) members.set(entry.group, []);
+      members.get(entry.group)!.push(entry.key);
+    }
+  for (const { name: folder } of scan.groups) {
+    const parts = folder.split("/");
+    const name = parts.pop()!;
+    const parentId = byPath.get(parts.join("/"))?.id;
+    let g = groups.find(
+      (g) =>
+        g.kind === "manual" &&
+        (g.folder === folder ||
+          (!g.folder && g.name === name && g.parentId === parentId)),
+    );
+    if (!g) {
+      // A renamed group keeps its ID. Its old path can be reused by a new folder.
+      const base = "folder-" + digest(folder).slice(0, 12);
+      let id = base,
+        suffix = 1;
+      while (ids.has(id)) id = base + "-" + suffix++;
+      ids.add(id);
+      g = { id, name, parentId, kind: "manual", aliases: [], members: [] };
+      groups.push(g);
+    }
+    if (g.kind !== "manual") throw new Error("目录分组冲突");
+    Object.assign(g, { folder, name, parentId });
+    const direct = members.get(folder) ?? [];
+    g.members = [...new Set([...g.members, ...direct])];
+    byPath.set(folder, g);
+  }
+  for (const g of groups)
+    if (g.parentId && !groups.some((p) => p.id === g.parentId))
+      delete g.parentId;
   validate(groups);
   return {
     groups,
     async save() {
       validate(groups);
-      const next = json(book.parse({ schemaVersion: 1, groups }));
+      const primary = new Map(scan.entries.map((p) => [p.key, p.group]));
+      const saved = groups.map((g) =>
+        g.kind === "manual" && g.folder
+          ? {
+              ...g,
+              members: g.members.filter((k) => primary.get(k) !== g.folder),
+            }
+          : g,
+      );
+      const next = json(book.parse({ schemaVersion: 1, groups: saved }));
       if (raw !== null && raw !== next) {
         const backup = await within(root, "literature", "groups.previous.json");
         await atomic(backup, raw, await readOptional(backup));
@@ -161,9 +219,9 @@ export function editGroups(groups: Group[], entries: Paper[], input: unknown) {
       const members = new Set(g.members),
         valid = new Set(entries.map((e) => e.key));
       for (const k of cmd.keys) {
-        if (cmd.action === "add" && !valid.has(k))
+        if (cmd.action !== "remove" && !valid.has(k))
           throw new Error("未知论文 " + k);
-        if (cmd.action === "add") members.add(k);
+        if (cmd.action !== "remove") members.add(k);
         else members.delete(k);
       }
       g.members = [...members];

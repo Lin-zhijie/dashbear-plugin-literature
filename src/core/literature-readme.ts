@@ -19,7 +19,8 @@ function escapeCell(value: unknown): string {
 
 function relativePaperLink(entry: LiteratureCorpusEntry): string {
   const dir = String(entry.directory ?? "").replaceAll("\\", "/").replace(/^literature\//i, "");
-  return dir.endsWith("/") ? dir : `${dir}/`;
+  if (entry.looseFile) return [...dir.split("/"),entry.looseFile].map(encodeURIComponent).join("/");
+  return dir.split("/").map(encodeURIComponent).join("/") + "/";
 }
 
 function formatMaterials(entry: LiteratureCorpusEntry): string {
@@ -80,7 +81,7 @@ function defaultLiteratureReadmeTemplate(snapshotSection: string): string {
   return [
     "# 文献库（literature）",
     "",
-    "本目录保存工作区内的论文正文、规范记录、精读报告与领域简报。成员资格只看磁盘位置，随时可按扫描重建索引。",
+    "本目录保存工作区内的论文正文、规范记录、单篇精读报告与跨论文报告。成员资格只看磁盘位置，随时可按扫描重建索引。",
     "",
     "## 结构",
     "",
@@ -93,7 +94,7 @@ function defaultLiteratureReadmeTemplate(snapshotSection: string): string {
     "│       ├── record.json      名称、类别、关键信息、简介、轮次溯源与核验证据",
     "│       ├── report-ai.md     AI 精读报告（因果解读 + 关键工作与对照基线提取 + 待查问题）",
     "│       └── report-human.md  人类笔记 / 人工阅读报告（Agent 只读）",
-    "├── briefings/               领域简报与方法对比矩阵（可选）",
+    "├── briefings/               报告与方法对比矩阵（可选）",
     "├── exports/                 可选导出（BibTeX / RIS），随时可重建",
     "└── qa-failed/               身份错配的落盘样本，只作证据，不计入语料",
     "```",
@@ -104,10 +105,10 @@ function defaultLiteratureReadmeTemplate(snapshotSection: string): string {
     "- **key 稳定**：DOI 优先，其次 arXiv 基础 ID，再次 PMID，最后标题兜底；一经写入不改名，分组之间移动也不改。",
     "- **内容与事实分离**：名称、类别、关键信息、简介来自 `record.json`；文件存在性、字节数、哈希、核验状态与缺失项由扫描推导。",
     "- **收录** 用 `dashbear-literature add` 或 `import` 自动分配位置。低层 `literature_download` 仍需指定 `outputPath`，不得覆盖已有文件。",
-    "- **分组** 在 `groups.json` 中保存普通组成员和智能规则。一篇可属多组，改组不搬目录。外部引用可用 `library locate` 重新定位。",
+    "- **分组** 按 papers 下的多层文件夹识别，额外关联与智能规则保存在 `groups.json`。散放 PDF 在精读前用 `library prepare` 建档。外部引用可用 `library locate` 重新定位。",
     "- **类别只取一个主值**：foundational（奠基）、survey（综述）、mainstream（主流）、frontier（前沿）、baseline（基线）、counter（反证）、background（背景）。",
     "- **阅读进度不存字段**：有没有 AI 报告、人工报告，看文件在不在。",
-    "- **正文不进 git**：`papers/**/*.pdf` 与 `qa-failed/` 建议纳入 `.gitignore`；记录、报告与领域简报可进版本库。",
+    "- **正文不进 git**：`papers/**/*.pdf` 与 `qa-failed/` 建议纳入 `.gitignore`；记录和报告可进版本库。",
     "",
     snapshotSection,
     "",
@@ -116,7 +117,7 @@ function defaultLiteratureReadmeTemplate(snapshotSection: string): string {
     "| 资产 | 用途 |",
     "|---|---|",
     "| [papers/](papers/) | 每篇论文一个目录：正文、record.json、AI 报告与人工报告 |",
-    "| [briefings/](briefings/) | 领域简报与方法对比矩阵 |",
+    "| [briefings/](briefings/) | 报告与方法对比矩阵 |",
     "| [exports/](exports/) | 可选引用导出，随时重建 |",
     "| [qa-failed/](qa-failed/) | 身份错配样本，不计入语料 |",
     "",

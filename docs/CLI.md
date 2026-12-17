@@ -84,7 +84,7 @@ dashbear-literature export --input normalized.json --format bibtex --output pape
 
 ## 普通组和智能组
 
-同一篇论文可以加入多个普通组。修改分组不会移动文件，删除组会保留论文。以下示例在新的练习库中运行。
+普通组按 `papers/` 实际目录递归识别，父组包含子组，使用 `--no-children` 只看直接成员。同名子组用完整路径或 ID 指定。新收录论文存入首选组，额外组仅关联。用 `group relocate 目标组 --key KEY --root .` 移动论文。普通组改名或移动会同步调整目录，删组将内容上移一级，遇到同名冲突会停止。以下示例在新的练习库中运行。
 
 ```sh
 dashbear-literature group create 城市气候 --root .
@@ -130,6 +130,7 @@ dashbear-literature group list --root .
 | 规范记录、校验字段、发现重复 | `normalize`、`audit validate`、`audit dedupe` |
 | 下载单份文件、核验身份、导出引用 | `download`、`verify`、`export` |
 | 扫描实体目录、在线收录、导入本地资料 | `corpus`、`add`、`import` |
+| 为散放 PDF 创建独立论文目录 | `library prepare KEY --root . --json`，读取返回的 `directory` |
 | 分页列出、筛选、查看单篇 | `library list`、`library find`、`library show` |
 | 重连外部原件、刷新索引、检查材料 | `library locate`、`library sync`、`library check` |
 | 列出分组、获取分组建议 | `group list`、`group suggest` |
