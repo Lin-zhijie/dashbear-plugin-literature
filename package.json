@@ -41,7 +41,7 @@
     "zod": "4.6.7"
   },
   "devDependencies": {
-    "@dashbear/document-kit": "file:vendor/dashbear-document-kit-0.1.1.tgz",
+    "@dashbear/document-kit": "file:vendor/dashbear-document-kit-0.1.2.tgz",
     "@types/node": "26.6.11",
     "@types/react": "^19.0.0",
     "@types/react-dom": "^19.0.0",

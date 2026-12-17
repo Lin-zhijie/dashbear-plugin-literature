@@ -1205,7 +1205,7 @@ export const LiteratureWorkspace: React.FC<LiteratureWorkspaceProps> = ({
                 <div className={`literature-reader-body ${viewState.splitPdf && pdfAssetUrl && viewState.docTab !== "pdf" ? "split-view" : ""}`}>
                   {(viewState.docTab === "pdf" || (viewState.splitPdf && pdfAssetUrl)) && (
                     pdfAssetUrl ? (
-                      <PdfReader className="literature-pdf-frame" src={pdfAssetUrl} title={selectedEntry.name || selectedEntry.key} />
+                      <PdfReader path={documentPath(pdfPath)} className="literature-pdf-frame" src={pdfAssetUrl} title={selectedEntry.name || selectedEntry.key} />
                     ) : (
                       <div className="literature-empty">
                         <strong>{selectedEntry.reference?"外部原件需定位或正在核对":"尚未下载 PDF 正文"}</strong>

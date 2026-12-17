@@ -5,6 +5,7 @@
  * 并把插件内的导航动作上抛给宿主统一历史栈。
  */
 
+import { watchDocumentSelection } from "@dashbear/document-kit";
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
   PostMessageHostBridge,
@@ -137,6 +138,9 @@ export const LiteratureEmbeddedRoot: React.FC = () => {
     },
     [bridge],
   );
+
+  useEffect(() => watchDocumentSelection(selection =>
+    bridge.emit("document-selection", selection)), [bridge]);
 
   const snapshot = useCallback((state: LiteratureViewState) => {
     bridge.emit("state-snapshot", { state });
