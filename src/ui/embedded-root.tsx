@@ -139,8 +139,14 @@ export const LiteratureEmbeddedRoot: React.FC = () => {
     [bridge],
   );
 
-  useEffect(() => watchDocumentSelection(selection =>
-    bridge.emit("document-selection", selection)), [bridge]);
+  useEffect(() => watchDocumentSelection(selection => {
+    const range = document.getSelection();
+    const bounds = selection && range?.rangeCount && !range.isCollapsed
+      ? range.getRangeAt(0).getBoundingClientRect() : null;
+    bridge.emit("document-selection", bounds
+      ? { ...selection, top: bounds.top, right: bounds.right }
+      : selection);
+  }), [bridge]);
 
   const snapshot = useCallback((state: LiteratureViewState) => {
     bridge.emit("state-snapshot", { state });

@@ -295,7 +295,7 @@ export const LiteratureStandaloneApp: React.FC = () => {
     <div className="literature-shell">
       <aside className="literature-sidebar">
         <div className="literature-ws-switcher">
-          <button type="button" className="literature-ws-btn" onClick={() => setWsPopoverOpen(v => !v)}>
+          <button type="button" className="literature-ws-btn" aria-expanded={wsPopoverOpen} onClick={() => setWsPopoverOpen(v => !v)}>
             <div style={{ display: "flex", alignItems: "center", gap: 9, minWidth: 0 }}>
               <span className="literature-ws-mark">文</span>
               <div style={{ minWidth: 0 }}>
@@ -303,7 +303,7 @@ export const LiteratureStandaloneApp: React.FC = () => {
                 <div className="literature-ws-sub">{serverState?.scope.workspaceRoot || "连接中…"}</div>
               </div>
             </div>
-            <span style={{ color: "var(--muted)", fontSize: 11 }}>▾</span>
+            <span className="db-chevron" aria-hidden="true" />
           </button>
 
           {wsPopoverOpen && serverState && (

@@ -66,7 +66,7 @@ export function GroupSidebar({
                 )
               }
             >
-              {open ? "▾" : "▸"}
+              <span className="db-chevron" aria-hidden="true" />
             </button>
           ) : (
             <span className="lit-disclose" />

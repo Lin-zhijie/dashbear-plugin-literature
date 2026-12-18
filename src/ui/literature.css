@@ -30,7 +30,7 @@
 
 .literature-title {
   margin: 0;
-  font-size: 15px;
+  font-size: 17px;
   font-weight: 650;
   letter-spacing: -0.015em;
   white-space: nowrap;
@@ -309,10 +309,10 @@
 }
 .literature-list-item.active {
   background: var(--sel);
-  border-color: color-mix(in srgb, var(--fg) 14%, var(--line));
+  border-color: transparent;
 }
 .literature-list-item-title {
-  font-size: 12.5px;
+  font-size: 14px;
   font-weight: 600;
   color: var(--fg);
   line-height: 1.35;
@@ -327,7 +327,7 @@
   flex-wrap: wrap;
   gap: 5px;
   margin-top: 5px;
-  font-size: 11px;
+  font-size: 12px;
   color: var(--muted);
 }
 
@@ -410,6 +410,7 @@
   padding: 20px 26px 32px;
   border-left: 1px solid var(--line-2);
 }
+.literature-doc-scroll .db-prose { max-width: 960px; margin-inline: auto; }
 .literature-reader-body:not(.split-view) .literature-doc-scroll {
   border-left: 0;
 }
@@ -500,6 +501,7 @@
 }
 .lit-disclose { flex: 0 0 16px; text-align: center; color: var(--muted); }
 button.lit-disclose { height: 30px; }
+.lit-disclose .db-chevron { margin-inline: 0; }
 .lit-tree-link { flex: 1; padding: 8px 9px 8px 2px; min-width: 0; }
 .lit-tree-link span { overflow-wrap: anywhere; }
 .lit-tree-link small { margin-left: auto; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
@@ -515,3 +517,5 @@ button.lit-disclose { height: 30px; }
   .lit-tree { position: absolute; inset: 0 0 0 auto; z-index: 3; box-shadow: -5px 0 20px #0001; }
 }
 .literature-table :is(th,td):first-child { text-align: center; padding-inline: 4px; }
+
+.literature-embedded-root .db-prose ::selection { background-color: rgba(49, 148, 255, .28); }
