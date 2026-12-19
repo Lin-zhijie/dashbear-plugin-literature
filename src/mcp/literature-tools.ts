@@ -154,10 +154,15 @@ const guidanceEntryMetaSchema = z.object({
   prerequisites: z.array(z.string()),
   acceptanceChecks: z.array(z.string()),
   fileName: z.string(),
+  builtin: z.boolean().optional(),
+  overridden: z.boolean().optional(),
+  status: z.enum(["active", "disabled", "archived"]).optional(),
+  updatedAt: z.string().optional(),
 });
 
 const guidanceEntryFullSchema = guidanceEntryMetaSchema.extend({
   content: z.string(),
+  builtinContent: z.string().optional(),
 });
 
 const guidanceCategorySchema = z.object({
@@ -587,11 +592,11 @@ export function literatureOperations(dependencies: LiteratureToolDependencies,
     "literature_get_guidance",
     {
       title: "文献台使用哲学与领域经验",
-      description: "文献台独立的四层经验入口：category=\"bootstrap\" 返回文献调研哲学、资产落盘规范、默认精读动作与完整经验目录（entryIndex）；按 entryId 或 category=\"academic_search\" 读取学术检索总包、各学科顶会顶刊子包、精读落盘规范与出版平台观测正文。同一会话内已读且有效时复用，不重复读取。",
+      description: "文献台独立的四层经验入口：category=\"bootstrap\" 返回文献调研哲学、资产落盘规范、默认精读动作与完整经验目录（entryIndex）；按 entryId 或 category=\"literature_workflow\"（端到端调研/精读 Playbook）/ category=\"academic_search\"（学术检索总包、各学科顶会顶刊子包、精读落盘规范与出版平台观测）读取正文。同一会话内已读且有效时复用，不重复读取。",
       inputSchema: z.object({
-        category: z.string().trim().min(1).max(80).default("bootstrap").describe("bootstrap 读取入口哲学与完整目录；academic_search 读取学术检索与精读经验正文"),
-        entryId: z.string().trim().min(1).max(80).optional().describe("按稳定条目 ID 读取单篇经验正文（如 gent_lit_master_guide、gent_lit_corpus_practice、gent_lit_dir_cs）"),
-        taskType: z.string().trim().min(1).max(80).optional().describe("按任务类型筛选（academic_search / paper_reading / domain_briefing）"),
+        category: z.string().trim().min(1).max(80).default("bootstrap").describe("bootstrap 读取入口哲学与完整目录；literature_workflow 读取文献调研与精读 Playbook；academic_search 读取学术检索与精读方法正文；all 读取全部启用条目"),
+        entryId: z.string().trim().min(1).max(80).optional().describe("按稳定条目 ID 读取单篇经验正文（如 gent_lit_wf_survey、gent_lit_wf_deep_read、gent_lit_master_guide、gent_lit_corpus_practice、gent_lit_dir_cs）"),
+        taskType: z.string().trim().min(1).max(80).optional().describe("按任务类型筛选（literature_survey / academic_search / paper_reading / domain_briefing）"),
         stage: z.string().trim().min(1).max(80).optional().describe("按阶段筛选（planning / discovery / full_text / synthesis）"),
         artifactType: z.string().trim().min(1).max(80).optional().describe("按产物类型筛选（markdown / pdf / jsonl）"),
       }),

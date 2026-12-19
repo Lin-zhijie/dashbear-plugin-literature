@@ -9,6 +9,7 @@ export * from "./core/literature-corpus.js";
 export * from "./core/literature-briefings.js";
 export * from "./core/literature-readme.js";
 export * from "./core/runtime-check.js";
+export * from "./guidance/override-store.js";
 export * from "./guidance/literature-guidance.js";
 export * from "./application/literature-service.js";
 export * from "./mcp/literature-tools.js";

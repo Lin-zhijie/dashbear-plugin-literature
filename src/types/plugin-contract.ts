@@ -140,6 +140,8 @@ export interface PluginGuidanceCategoryMeta {
   taskTypes: readonly string[];
 }
 
+export type PluginGuidanceStatus = "active" | "disabled" | "archived";
+
 export interface PluginGuidanceEntryMeta {
   id: string;
   categoryId: string;
@@ -153,10 +155,15 @@ export interface PluginGuidanceEntryMeta {
   prerequisites: readonly string[];
   acceptanceChecks: readonly string[];
   fileName: string;
+  builtin?: boolean;
+  overridden?: boolean;
+  status?: PluginGuidanceStatus;
+  updatedAt?: string;
 }
 
 export interface PluginGuidanceEntryFull extends PluginGuidanceEntryMeta {
   content: string;
+  builtinContent?: string;
 }
 
 export interface PluginGuidanceSnapshot {
@@ -164,6 +171,9 @@ export interface PluginGuidanceSnapshot {
   pluginTitle: string;
   bootstrapTool: string;
   philosophy: string;
+  builtinPhilosophy?: string;
+  customPhilosophy?: string;
+  philosophyOverridden?: boolean;
   instructions: readonly string[];
   categories: readonly PluginGuidanceCategoryMeta[];
   entries: readonly PluginGuidanceEntryFull[];

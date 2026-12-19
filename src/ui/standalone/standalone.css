@@ -214,3 +214,56 @@
   padding: 14px 18px 18px;
   overflow: hidden;
 }
+
+.literature-guidance-group {
+  margin-top: 8px;
+}
+
+.literature-guidance-group-title {
+  padding: 6px 10px 4px;
+  font-size: 11px;
+  font-weight: 650;
+  color: var(--muted);
+  letter-spacing: 0.02em;
+}
+
+.literature-guidance-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 16px;
+  border-bottom: 1px solid var(--line-2);
+  flex: none;
+}
+
+.literature-guidance-editor {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px 16px;
+}
+
+.literature-guidance-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  flex: none;
+}
+
+.literature-guidance-textarea {
+  flex: 1;
+  min-height: 220px;
+  width: 100%;
+  resize: none;
+  padding: 12px 14px;
+  border-radius: var(--r-md);
+  border: 1px solid var(--line);
+  background: var(--bg);
+  color: var(--fg);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12.5px;
+  line-height: 1.6;
+}

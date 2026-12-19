@@ -74,6 +74,14 @@ export const LiteratureStandaloneApp: React.FC = () => {
   const [clientsLoading, setClientsLoading] = useState(false);
   const [guidance, setGuidance] = useState<PluginGuidanceSnapshot | null>(null);
   const [selectedGuidanceId, setSelectedGuidanceId] = useState<string>("__philosophy__");
+  const [guidanceEditing, setGuidanceEditing] = useState(false);
+  const [guidanceCreating, setGuidanceCreating] = useState(false);
+  const [guidanceSaving, setGuidanceSaving] = useState(false);
+  const [draftTitle, setDraftTitle] = useState("");
+  const [draftSummary, setDraftSummary] = useState("");
+  const [draftCategoryId, setDraftCategoryId] = useState("fcat_academic_search");
+  const [draftTriggers, setDraftTriggers] = useState("");
+  const [draftContent, setDraftContent] = useState("");
   const [toast, setToast] = useState<{ message: string; level: "info" | "success" | "error" } | null>(null);
   const [theme, setTheme] = useState<ThemeChoice>(() => (localStorage.getItem("literature:theme") as ThemeChoice) || "system");
   const [accent, setAccent] = useState<AccentChoice>(() => (localStorage.getItem("literature:accent") as AccentChoice) || "graphite");
@@ -132,6 +140,8 @@ export const LiteratureStandaloneApp: React.FC = () => {
 
   const navigateGuidance = useCallback((nextId: string) => {
     setSelectedGuidanceId(nextId);
+    setGuidanceEditing(false);
+    setGuidanceCreating(false);
     commitBrowserNav({ ...navRef.current, tab: "guidance", guidanceId: nextId }, "push");
   }, [commitBrowserNav]);
 
@@ -196,7 +206,7 @@ export const LiteratureStandaloneApp: React.FC = () => {
     } else if (tab === "guidance" && !guidance) {
       apiJson<PluginGuidanceSnapshot>("/api/bridge/invoke", {
         method: "POST",
-        body: JSON.stringify({ action: "guidance.snapshot" }),
+        body: JSON.stringify({ action: "guidance.getSnapshot" }),
       }).then(setGuidance).catch(() => undefined);
     }
   }, [tab, guidance, refreshClients, refreshState]);
@@ -285,11 +295,138 @@ export const LiteratureStandaloneApp: React.FC = () => {
     }
   };
 
+  const selectedGuidanceEntry = useMemo(() => {
+    if (!guidance || selectedGuidanceId === "__philosophy__") return null;
+    return guidance.entries.find(e => e.id === selectedGuidanceId) ?? null;
+  }, [guidance, selectedGuidanceId]);
+
   const activeGuidanceContent = useMemo(() => {
     if (!guidance) return "";
     if (selectedGuidanceId === "__philosophy__") return guidance.philosophy;
-    return guidance.entries.find(e => e.id === selectedGuidanceId)?.content ?? "";
-  }, [guidance, selectedGuidanceId]);
+    return selectedGuidanceEntry?.content ?? "";
+  }, [guidance, selectedGuidanceId, selectedGuidanceEntry]);
+
+  const startEditGuidance = () => {
+    if (!guidance) return;
+    setGuidanceCreating(false);
+    if (selectedGuidanceId === "__philosophy__") {
+      setDraftTitle("文献台使用哲学与工具总览");
+      setDraftSummary("");
+      setDraftTriggers("");
+      setDraftContent(guidance.philosophy);
+    } else if (selectedGuidanceEntry) {
+      setDraftTitle(selectedGuidanceEntry.title);
+      setDraftSummary(selectedGuidanceEntry.summary);
+      setDraftCategoryId(selectedGuidanceEntry.categoryId);
+      setDraftTriggers(selectedGuidanceEntry.triggers.join("，"));
+      setDraftContent(selectedGuidanceEntry.content);
+    }
+    setGuidanceEditing(true);
+  };
+
+  const startCreateGuidance = () => {
+    setGuidanceCreating(true);
+    setGuidanceEditing(true);
+    setDraftTitle("");
+    setDraftSummary("");
+    setDraftCategoryId(guidance?.categories[0]?.id ?? "fcat_academic_search");
+    setDraftTriggers("");
+    setDraftContent("# 自定义指导标题\n\n写下希望 AI 在文献调研或论文精读中遵守的具体要求。\n");
+  };
+
+  const saveGuidanceDraft = async () => {
+    setGuidanceSaving(true);
+    try {
+      const triggers = draftTriggers
+        .split(/[,，\n]/)
+        .map(s => s.trim())
+        .filter(Boolean);
+      const isPhil = !guidanceCreating && selectedGuidanceId === "__philosophy__";
+      const payload = isPhil
+        ? { isBootstrapPhilosophy: true, content: draftContent }
+        : guidanceCreating
+          ? {
+            categoryId: draftCategoryId,
+            title: draftTitle.trim(),
+            summary: draftSummary.trim() || undefined,
+            triggers,
+            content: draftContent,
+          }
+          : {
+            entryId: selectedGuidanceEntry?.id,
+            categoryId: selectedGuidanceEntry?.builtin ? undefined : draftCategoryId,
+            title: draftTitle.trim(),
+            summary: draftSummary.trim(),
+            triggers,
+            content: draftContent,
+          };
+      const updated = await apiJson<PluginGuidanceSnapshot>("/api/bridge/invoke", {
+        method: "POST",
+        body: JSON.stringify({ action: "guidance.saveEntry", payload }),
+      });
+      setGuidance(updated);
+      if (guidanceCreating) {
+        const newest = updated.entries[updated.entries.length - 1];
+        if (newest) setSelectedGuidanceId(newest.id);
+      }
+      setGuidanceEditing(false);
+      setGuidanceCreating(false);
+      showToast("已保存文献台指导定制", "success");
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : "保存失败", "error");
+    } finally {
+      setGuidanceSaving(false);
+    }
+  };
+
+  const toggleGuidanceEntryStatus = async () => {
+    if (!selectedGuidanceEntry) return;
+    setGuidanceSaving(true);
+    try {
+      const nextStatus = selectedGuidanceEntry.status === "disabled" ? "active" : "disabled";
+      const updated = await apiJson<PluginGuidanceSnapshot>("/api/bridge/invoke", {
+        method: "POST",
+        body: JSON.stringify({
+          action: "guidance.saveEntry",
+          payload: { entryId: selectedGuidanceEntry.id, status: nextStatus },
+        }),
+      });
+      setGuidance(updated);
+      showToast(nextStatus === "disabled" ? "已停用该条目（AI 将不再读取）" : "已重新启用该条目", "success");
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : "切换状态失败", "error");
+    } finally {
+      setGuidanceSaving(false);
+    }
+  };
+
+  const resetCurrentGuidance = async () => {
+    setGuidanceSaving(true);
+    try {
+      const isPhil = selectedGuidanceId === "__philosophy__";
+      const payload = isPhil
+        ? { isBootstrapPhilosophy: true }
+        : { entryId: selectedGuidanceEntry?.id };
+      const updated = await apiJson<PluginGuidanceSnapshot>("/api/bridge/invoke", {
+        method: "POST",
+        body: JSON.stringify({ action: "guidance.resetEntry", payload }),
+      });
+      setGuidance(updated);
+      if (!isPhil && selectedGuidanceEntry && selectedGuidanceEntry.builtin === false) {
+        setSelectedGuidanceId("__philosophy__");
+      }
+      setGuidanceEditing(false);
+      setGuidanceCreating(false);
+      showToast(
+        !isPhil && selectedGuidanceEntry?.builtin === false ? "已删除自定义条目" : "已恢复出厂默认",
+        "success",
+      );
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : "重置失败", "error");
+    } finally {
+      setGuidanceSaving(false);
+    }
+  };
 
   return (
     <div className="literature-shell">
@@ -399,38 +536,158 @@ export const LiteratureStandaloneApp: React.FC = () => {
           <div className="literature-guidance-layout">
             <aside className="literature-list-pane">
               <div className="literature-list-head">
-                <span style={{ fontSize: 12, fontWeight: 600 }}>文献台内置调研方法</span>
-                <span style={{ fontSize: 11, color: "var(--muted)" }}>只读</span>
+                <span style={{ fontSize: 12, fontWeight: 600 }}>文献台指导与 Playbook</span>
+                <button type="button" className="db-btn sm" onClick={startCreateGuidance}>+ 新建</button>
               </div>
               <div className="literature-list-scroll">
                 <button
                   type="button"
-                  className={`literature-list-item ${selectedGuidanceId === "__philosophy__" ? "active" : ""}`}
+                  className={`literature-list-item ${!guidanceCreating && selectedGuidanceId === "__philosophy__" ? "active" : ""}`}
                   onClick={() => navigateGuidance("__philosophy__")}
                 >
                   <div className="literature-list-item-title">文献台使用哲学与工具总览</div>
-                  <div className="literature-list-item-meta"><span>bootstrap 入口</span></div>
+                  <div className="literature-list-item-meta">
+                    <span>bootstrap 入口</span>
+                    {guidance?.philosophyOverridden && <span className="db-pill amber">已定制</span>}
+                  </div>
                 </button>
-                {(guidance?.entries ?? []).map(entry => (
-                  <button
-                    key={entry.id}
-                    type="button"
-                    className={`literature-list-item ${selectedGuidanceId === entry.id ? "active" : ""}`}
-                    onClick={() => navigateGuidance(entry.id)}
-                  >
-                    <div className="literature-list-item-title">{entry.title}</div>
-                    <div className="literature-list-item-meta"><span>{entry.id}</span></div>
-                  </button>
-                ))}
+                {(guidance?.categories ?? []).map(cat => {
+                  const catEntries = (guidance?.entries ?? []).filter(e => e.categoryId === cat.id);
+                  return (
+                    <div key={cat.id} className="literature-guidance-group">
+                      <div className="literature-guidance-group-title">{cat.title}</div>
+                      {catEntries.map(entry => (
+                        <button
+                          key={entry.id}
+                          type="button"
+                          className={`literature-list-item ${!guidanceCreating && selectedGuidanceId === entry.id ? "active" : ""}`}
+                          style={entry.status === "disabled" ? { opacity: 0.55 } : undefined}
+                          onClick={() => navigateGuidance(entry.id)}
+                        >
+                          <div className="literature-list-item-title">{entry.title}</div>
+                          <div className="literature-list-item-meta">
+                            <span>{entry.id}</span>
+                            {entry.builtin === false && <span className="db-pill green">自定义</span>}
+                            {entry.overridden && <span className="db-pill amber">已定制</span>}
+                            {entry.status === "disabled" && <span className="db-pill">已停用</span>}
+                          </div>
+                        </button>
+                      ))}
+                    </div>
+                  );
+                })}
               </div>
             </aside>
             <section className="literature-reader-pane">
-              <div className="literature-doc-scroll">
-                <article
-                  className="db-prose"
-                  dangerouslySetInnerHTML={{ __html: renderMarkdownHtml(activeGuidanceContent) }}
-                />
+              <div className="literature-guidance-toolbar">
+                <div style={{ minWidth: 0 }}>
+                  <div style={{ fontSize: 13.5, fontWeight: 650 }}>
+                    {guidanceCreating
+                      ? "新建自定义文献台指导"
+                      : selectedGuidanceId === "__philosophy__"
+                        ? "文献台使用哲学与工具总览"
+                        : selectedGuidanceEntry?.title ?? ""}
+                  </div>
+                </div>
+                <div style={{ display: "flex", gap: 6, flex: "none" }}>
+                  {!guidanceEditing ? (
+                    <>
+                      <button type="button" className="db-btn sm primary" onClick={startEditGuidance}>编辑</button>
+                      {selectedGuidanceEntry && (
+                        <button
+                          type="button"
+                          className="db-btn sm"
+                          disabled={guidanceSaving}
+                          onClick={() => void toggleGuidanceEntryStatus()}
+                        >
+                          {selectedGuidanceEntry.status === "disabled" ? "启用" : "停用"}
+                        </button>
+                      )}
+                      {((selectedGuidanceId === "__philosophy__" && guidance?.philosophyOverridden) ||
+                        selectedGuidanceEntry?.overridden ||
+                        selectedGuidanceEntry?.builtin === false) && (
+                        <button
+                          type="button"
+                          className="db-btn sm"
+                          disabled={guidanceSaving}
+                          onClick={() => void resetCurrentGuidance()}
+                        >
+                          {selectedGuidanceEntry?.builtin === false ? "删除" : "恢复默认"}
+                        </button>
+                      )}
+                    </>
+                  ) : (
+                    <>
+                      <button
+                        type="button"
+                        className="db-btn sm primary"
+                        disabled={guidanceSaving}
+                        onClick={() => void saveGuidanceDraft()}
+                      >
+                        {guidanceSaving ? "保存中…" : "保存"}
+                      </button>
+                      <button
+                        type="button"
+                        className="db-btn sm"
+                        disabled={guidanceSaving}
+                        onClick={() => { setGuidanceEditing(false); setGuidanceCreating(false); }}
+                      >
+                        取消
+                      </button>
+                    </>
+                  )}
+                </div>
               </div>
+              {guidanceEditing ? (
+                <div className="literature-guidance-editor">
+                  {(guidanceCreating || selectedGuidanceId !== "__philosophy__") && (
+                    <div className="literature-guidance-fields">
+                      <input
+                        className="db-input"
+                        value={draftTitle}
+                        onChange={e => setDraftTitle(e.target.value)}
+                        placeholder="标题"
+                      />
+                      {(guidanceCreating || selectedGuidanceEntry?.builtin === false) && (
+                        <select
+                          className="db-input"
+                          value={draftCategoryId}
+                          onChange={e => setDraftCategoryId(e.target.value)}
+                        >
+                          {(guidance?.categories ?? []).map(cat => (
+                            <option key={cat.id} value={cat.id}>{cat.title}</option>
+                          ))}
+                        </select>
+                      )}
+                      <input
+                        className="db-input"
+                        value={draftSummary}
+                        onChange={e => setDraftSummary(e.target.value)}
+                        placeholder="一句话摘要（用于 AI 目录检索筛选）"
+                      />
+                      <input
+                        className="db-input"
+                        value={draftTriggers}
+                        onChange={e => setDraftTriggers(e.target.value)}
+                        placeholder="触发词（逗号分隔）"
+                      />
+                    </div>
+                  )}
+                  <textarea
+                    className="literature-guidance-textarea"
+                    value={draftContent}
+                    onChange={e => setDraftContent(e.target.value)}
+                    spellCheck={false}
+                  />
+                </div>
+              ) : (
+                <div className="literature-doc-scroll">
+                  <article
+                    className="db-prose"
+                    dangerouslySetInnerHTML={{ __html: renderMarkdownHtml(activeGuidanceContent) }}
+                  />
+                </div>
+              )}
             </section>
           </div>
         )}

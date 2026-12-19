@@ -8,7 +8,11 @@ import { assertInside } from "../core/filesystem.js";
 import { countLiteratureBriefings, scanLiteratureBriefings } from "../core/literature-briefings.js";
 import { scanLiteratureCorpus } from "../core/literature-corpus.js";
 import { checkLiteratureRuntime } from "../core/runtime-check.js";
-import { LiteratureGuidanceProvider } from "../guidance/literature-guidance.js";
+import {
+  LiteratureGuidanceProvider,
+  type ResetLiteratureGuidanceEntryInput,
+  type SaveLiteratureGuidanceEntryInput,
+} from "../guidance/literature-guidance.js";
 
 function literatureInside(workspaceRoot: string, relativePath: string): string {
   const corpusRoot = path.resolve(workspaceRoot, "literature");
@@ -82,8 +86,23 @@ export async function handleLiteratureBridgeAction(
     }
 
     case "readme.sync": return locked(scope.workspaceRoot,()=>syncSnapshot(scope.workspaceRoot));
-    case "guidance.snapshot": {
+    case "guidance.snapshot":
+    case "guidance.getSnapshot": {
       return new LiteratureGuidanceProvider().snapshot(mode);
+    }
+
+    case "guidance.saveEntry": {
+      return new LiteratureGuidanceProvider().saveEntry(
+        input as SaveLiteratureGuidanceEntryInput,
+        mode,
+      );
+    }
+
+    case "guidance.resetEntry": {
+      return new LiteratureGuidanceProvider().resetEntry(
+        input as ResetLiteratureGuidanceEntryInput,
+        mode,
+      );
     }
 
     case "overview.summary": {

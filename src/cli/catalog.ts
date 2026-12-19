@@ -22,6 +22,12 @@ const definitions: Record<string, [string, string, string, string]> = {
     "",
     "gent_lit_corpus_practice",
   ],
+  "guide literature_workflow": [
+    "阅读文献 Playbook",
+    "读取文献调研与精读端到端任务流程 Playbook",
+    "",
+    "",
+  ],
   "guide academic_search": ["阅读调研经验", "按领域读取调研经验", "", ""],
   doctor: ["检查命令环境", "显示版本、工作区和引导可用性", "", ""],
   schema: ["查看参数结构", "查看操作的 JSON 输入结构", "", "search"],
