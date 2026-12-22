@@ -1,16 +1,24 @@
 #!/usr/bin/env node
 import fs from "node:fs/promises";
 import path from "node:path";
+import { assignedRoot, bindArguments, bindPayload, direct, expert, sessionReceipt } from "./expert.js";
+import { diagnoseCli } from "./doctor.js";
 import { randomUUID } from "node:crypto";
+import { deriveGap } from "../domain/literature-gap.js";
+import { attention, materialIssues, triageValues } from "../core/attention.js";
+import { quote, readingNext, sourceNext } from "../application/next.js";
 import { z } from "zod";
 import { literatureOperations } from "../mcp/literature-tools.js";
 import { LiteratureService } from "../application/literature-service.js";
 import { defaultLiteratureConfigPath } from "../standalone/config.js";
 import { LITERATURE_MANIFEST } from "../manifest.js";
-import { cliText, guideForCli } from "../application/surface.js";
+import { guideForCli } from "../application/surface.js";
 import {
   catalog,
+  attach,
+  annotate,
   locate,
+  triage,
   mutateGroup,
   prepareReading,
   recordAt,
@@ -32,49 +40,28 @@ import { locked, readOptional } from "../library/storage.js";
 import { normalizeDoi } from "../domain/literature.js";
 
 import {
+  triageContract,
+  triageFile,
   catalogFor,
   helpFor,
   commandName,
   allowed,
   operation,
-  booleanFlags as bool,
-  numberFlags as numbers,
+  parseArgs,
+  checkGuidance,
 } from "./catalog.js";
-const repeats = new Set(["group", "key", "alias"]);
 const argv = process.argv.slice(2),
   words: string[] = [];
 const flags: Record<string, string | number | boolean | string[]> =
   Object.create(null);
 const str = (name: string) =>
   typeof flags[name] === "string" ? (flags[name] as string) : undefined;
-const many = (name: string) => (flags[name] as string[] | undefined) ?? [];
-const config = defaultLiteratureConfigPath();
+const many = (name: string) => {
+  const v = flags[name];
+  return Array.isArray(v) ? v : typeof v === "string" ? [v] : [];
+};
+const config = () => defaultLiteratureConfigPath();
 const traceId = randomUUID();
-function parse() {
-  for (let i = 0; i < argv.length; i++) {
-    const arg = argv[i]!;
-    if (!arg.startsWith("--")) {
-      words.push(arg);
-      continue;
-    }
-    const k = arg
-      .slice(2)
-      .replace(/-([a-z])/g, (_, c: string) => c.toUpperCase());
-    if (!k || k === "__proto__") throw new Error("无效选项");
-    if (bool.has(k)) {
-      flags[k] = true;
-      continue;
-    }
-    const v = argv[++i];
-    if (!v || v.startsWith("--")) throw new Error("缺少参数 --" + k);
-    if (repeats.has(k)) flags[k] = [...many(k), v];
-    else if (k in flags) throw new Error("重复参数 --" + k);
-    else
-      flags[k] = numbers.has(k)
-        ? z.coerce.number().int().nonnegative().parse(v)
-        : v;
-  }
-}
 async function read(file: string) {
   const text =
     file === "-"
@@ -87,11 +74,14 @@ async function read(file: string) {
             .on("error", reject);
         })
       : await fs.readFile(file, "utf8");
-  return JSON.parse(text.replace(/^\uFEFF/, "")) as unknown;
+  const data: unknown = JSON.parse(text.replace(/^\uFEFF/, ""));
+  if (expert) await bindPayload(data);
+  return data;
 }
 async function workspace() {
   if (flags.root && flags.library)
     throw new Error("--root 和 --library 不能同时使用");
+  if (expert) return assignedRoot();
   if (str("library")) {
     const dir = path.resolve(str("library")!);
     if (path.basename(dir) !== "literature")
@@ -100,7 +90,7 @@ async function workspace() {
   }
   const selected =
     str("root") ??
-    JSON.parse((await readOptional(config)) ?? "{}").activeWorkspace;
+    JSON.parse((await readOptional(config())) ?? "{}").activeWorkspace;
   if (!selected) throw new Error("请选择 --root 工作目录或 --library 文献库");
   const dir = path.resolve(selected);
   if (path.basename(dir).toLowerCase() === "literature")
@@ -110,25 +100,27 @@ async function workspace() {
   return dir;
 }
 async function logEvent(event: Record<string, unknown>) {
-  const logs = path.join(path.dirname(config), "logs");
+  const logs = path.join(path.dirname(config()), "logs");
   await fs.mkdir(logs, { recursive: true });
   await fs.appendFile(
     path.join(logs, "cli.ndjson"),
     JSON.stringify({ at: new Date().toISOString(), ...event }) + "\n",
   );
 }
+const service = new LiteratureService({
+  mode: "standalone",
+  expert,
+  downloadRuntime: {
+    get profileRoot() { return path.join(path.dirname(config()), "browser-profile"); },
+  },
+});
 const commands = literatureOperations({
-  service: new LiteratureService({
-    mode: "standalone",
-    downloadRuntime: {
-      profileRoot: path.join(path.dirname(config), "browser-profile"),
-    },
-  }),
+  service,
   caller: { id: "local-cli", kind: "local", allowedRoots: [] },
   mode: "standalone",
   traceSink: {
     write: (e) =>
-      logEvent({
+      expert ? Promise.resolve() : logEvent({
         traceId: e.traceId,
         tool: e.tool,
         ok: e.ok,
@@ -136,7 +128,7 @@ const commands = literatureOperations({
       }),
   },
 });
-const catalogData = catalogFor(commands);
+const catalogData = catalogFor(commands, expert, direct);
 const help = helpFor(catalogData, []);
 function requireValue(s: string | undefined, what: string) {
   if (!s) throw new Error("缺少 " + what);
@@ -153,18 +145,43 @@ async function main(): Promise<Record<string, unknown>> {
   const supported = allowed(commandName(words));
   const unknown = Object.keys(flags).find((k) => !supported.includes(k));
   if (unknown) throw new Error("此操作不支持 --" + unknown);
-  if (cmd === "doctor")
+  if (expert && cmd === "library" && sub === "locate")
+    throw Error("请使用 library attach 绑定已分配的正文副本");
+  if (expert && cmd === "doctor") throw Error("会话中请使用 guide bootstrap 核对方法");
+  if (cmd === "doctor") {
+    const snapshot = await service.guidanceSnapshot();
+    const docs = snapshot.entries.filter(e => e.status === "active").map(e => e.content);
+    // SEA 自带构建时文档。若二进制随插件分发，再检查同一插件目录中更新过的引导。
+    const dir = path.resolve(path.dirname(process.execPath), "../../guidance");
+    if (path.basename(process.execPath).startsWith("dashbear-literature") &&
+        path.basename(path.dirname(process.execPath)) === "cli" &&
+        path.basename(path.resolve(process.execPath, "../..")) === "dist") {
+      const files = await fs.readdir(dir).catch(e => {
+        if (e.code === "ENOENT") return [];
+        throw e;
+      });
+      for (const file of files.filter(f => f.endsWith(".md")))
+        docs.push(await fs.readFile(path.join(dir, file), "utf8"));
+    }
+    const guidance = checkGuidance(catalogData, [snapshot.philosophy, ...docs]);
     return {
+      ok: !guidance.missing.length,
+      comparison: await diagnoseCli(catalogData.commands, LITERATURE_MANIFEST.version),
+      guidance,
       version: LITERATURE_MANIFEST.version,
       mode: "cli",
       node: process.version,
       commands: catalogData.commands.map((c) => c.command),
       root: await workspace().catch(() => null),
-      bootstrap: !!(
-        await commands.get("get_guidance")!.execute({ category: "bootstrap" })
-      ).entryIndex,
+      bootstrap: !!snapshot.entries.length,
     };
+  }
   if (cmd === "schema") {
+    if ((sub === "library" && id === "triage" && words.length === 3) ||
+        (sub === "library triage" && words.length === 2)) return { ...triageContract(expert && !direct) };
+    if (expert && sub === "corpus") {
+      return { command: catalogData.commands.find(c => c.command === "corpus") };
+    }
     const c = commands.get(operation(sub ?? ""));
     if (c)
       return {
@@ -174,7 +191,9 @@ async function main(): Promise<Record<string, unknown>> {
     if (sub === "group")
       return { input: z.toJSONSchema(groupEdit, { io: "input" }) };
     if (sub === "import" || sub === "add")
-      return { input: z.toJSONSchema(options, { io: "input" }) };
+      return { input: z.toJSONSchema(expert
+        ? options.extend({ mode: z.literal("copy").default("copy") })
+        : options, { io: "input" }) };
     throw new Error(help);
   }
   if (
@@ -193,7 +212,7 @@ async function main(): Promise<Record<string, unknown>> {
       words.length >
         (sub === "rename" ? 4 : ["suggest", "list"].includes(sub!) ? 2 : 3)) ||
     (cmd === "library" &&
-      words.length > (["show", "locate", "prepare"].includes(sub!) ? 3 : 2))
+      words.length > (["show", "locate", "prepare", "triage", "attach", "annotate"].includes(sub!) ? 3 : 2))
   )
     throw new Error(help);
   if (
@@ -241,7 +260,7 @@ async function main(): Promise<Record<string, unknown>> {
     const root = await workspace(),
       groups = many("group");
     const runtime = {
-      profileRoot: path.join(path.dirname(config), "browser-profile"),
+      profileRoot: path.join(path.dirname(config()), "browser-profile"),
     };
     if (cmd === "add" || cmd === "import") {
       const payload: Source[] = str("from")
@@ -260,7 +279,7 @@ async function main(): Promise<Record<string, unknown>> {
       return ingest(
         root,
         payload,
-        { ...flags, online: cmd === "add", groups },
+        { ...flags, ...(expert && { mode: "copy" }), online: cmd === "add", groups },
         runtime,
       );
     }
@@ -272,12 +291,17 @@ async function main(): Promise<Record<string, unknown>> {
           .min(1)
           .parse(Array.isArray(r) ? r : (r as { all?: unknown })?.all);
       };
+      const fileKeys = sub === "add" && str("from")
+        ? z.array(z.string().min(1)).min(1).parse(await read(str("from")!)) : [];
       return mutateGroup(root, {
         action: sub,
         id,
         name: sub === "create" ? id : name,
         parent: str("parent"),
-        keys: many("key"),
+        keys: [...many("key"), ...fileKeys],
+        ungrouped: flags.ungrouped,
+        query: str("query"),
+        round: flags.round,
         aliases: flags.alias,
         all: str("rule") ? await rules(str("rule")!) : undefined,
         auto: flags.noAuto
@@ -292,14 +316,33 @@ async function main(): Promise<Record<string, unknown>> {
         saved: true,
         entries: (await syncSnapshot(root)).entries,
       }));
+    if (sub === "triage") {
+      const keys = [...(id ? [id] : []), ...many("key")];
+      const file = str("from");
+      if (file && keys.length) throw new Error("--from 与直接指定 key 不能混用");
+      // 文件可按篇决定深度，也可只列 key 共用命令行决定。
+      if (!file && !keys.length) throw new Error("请给出论文目录键 KEY、--key 或 --from 非空 JSON 数组");
+      const rows = file ? triageFile.parse(await read(file)) : keys;
+      if (!flags.depth && rows.some(row => typeof row === "string" || !row.depth))
+        throw new Error("每篇论文都需要 depth，请提供 --depth core、skim 或 excluded");
+      const defaults = { depth: str("depth"), note: str("note"), run: str("run") };
+      return triage(root, rows.map(row => ({
+        ...defaults, ...(typeof row === "string" ? { key: row } : row),
+      })));
+    }
     if (sub === "prepare")
       return prepareReading(root, requireValue(id ?? many("key")[0], "key"));
-    if (sub === "locate")
-      return locate(
-        root,
-        requireValue(id ?? many("key")[0], "key"),
-        requireValue(str("from"), "--from"),
-      );
+    if (sub === "attach" || sub === "locate" || sub === "annotate") {
+      const keys = [...(id ? [id] : []), ...many("key")];
+      if (keys.length !== 1) throw new Error("请指定一个论文 key");
+      const key = keys[0]!;
+      if (sub === "annotate") return annotate(root, key, {
+        ...(flags.summary && { summary: str("summary") }),
+        ...(flags.category && { category: str("category") }),
+        ...(flags.keywords && { keywords: many("keywords").flatMap(v => v.split(/[,，]/)) }),
+      });
+      return (sub === "attach" ? attach : locate)(root, key, requireValue(str("from"), "--from"));
+    }
     const scan = await catalog(root, !flags.noChildren, !!flags.hash);
     if (cmd === "group") {
       if (sub === "suggest")
@@ -326,6 +369,7 @@ async function main(): Promise<Record<string, unknown>> {
           count: keys.length,
         })),
         ungrouped: scan.ungrouped.length,
+        ...(scan.ungrouped.length ? { next: `有 ${scan.ungrouped.length} 篇未归组，请用 dashbear-literature group add 组名 --ungrouped --root W 归位。` } : {}),
         warnings: scan.warnings,
       };
     }
@@ -347,33 +391,35 @@ async function main(): Promise<Record<string, unknown>> {
           : {}),
       };
     }
-    if (sub === "check")
+    if (sub === "check") {
+      const problems = new Map<string, string[]>();
+      for (const { key, kind } of scan.issues) {
+        const list = problems.get(key) ?? [];
+        list.push(kind);
+        problems.set(key, list);
+      }
       return {
+        ...readingNext(scan.entries, root),
         counts: scan.counts,
         issues: scan.issues,
         warnings: scan.warnings,
-        entries: await Promise.all(
-          scan.entries.map(async (e) => ({
-            key: e.key,
-            issues: e.facts.missing,
-            sha256: e.facts.sha256,
-            ...(flags.hash && e.materialHash && e.files.pdf
-              ? { hashMatches: e.materialHash === e.facts.sha256 }
-              : {}),
-            ...(e.reference
-              ? {
-                  referenceAvailable: await resolveReference(
-                    (await recordAt(root, e)).record.material,
-                  ).then(
-                    () => true,
-                    () => false,
-                  ),
-                }
-              : {}),
-          })),
-        ),
+        entries: scan.entries.map(e => {
+          const issues = new Set([...materialIssues(e), ...(problems.get(e.key) ?? [])]);
+          const hashMatches = flags.hash && e.materialHash && e.files.pdf
+            ? e.materialHash === e.facts.sha256 : undefined;
+          if (hashMatches === false) issues.add("hash_mismatch");
+          return {
+            key: e.key, title: e.name, url: e.keyInfo.url, doi: e.keyInfo.doi,
+            materialState: e.materialState, gap: e.gap, attention: attention(e),
+            ...(e.materialState === "brokenReference" ? { nextAction: "原件已移动或摘要变化，用 library locate 按摘要重连。" } : {}),
+            issues: [...issues], sha256: e.facts.sha256, hashMatches,
+            ...(e.reference ? { referenceAvailable: e.materialState !== "brokenReference" } : {}),
+          };
+        }),
       };
+    }
     if (sub !== "list" && sub !== "find") throw new Error(help);
+    const triageFilter = z.enum(triageValues).optional().parse(flags.triage);
     const scope = selectGroups(scan, groups, flags.match === "all").filter(
       (p) =>
         (!flags.doi ||
@@ -381,18 +427,36 @@ async function main(): Promise<Record<string, unknown>> {
             normalizeDoi(p.keyInfo.doi) === normalizeDoi(flags.doi))) &&
         (!flags.round || p.provenance.surveyRound === flags.round) &&
         (!flags.query ||
-          JSON.stringify(p)
+          JSON.stringify(p, (key, value) => key === "attention" ? undefined : value)
             .toLowerCase()
             .includes(String(flags.query).toLowerCase())),
     );
-    const hits = flags.pendingDownloads
-      ? scope.filter(isPendingDownload)
-      : scope;
+    const hits = scope.filter(p => {
+      const a = attention(p);
+      return (!triageFilter || a.triage === triageFilter) &&
+        (!flags.corePending || a.corePending) &&
+        (!flags.qaPending || a.qaPending) &&
+        (!flags.locatorMissing || a.locatorMissing) &&
+        (!flags.pendingDownloads || a.downloadGap);
+    });
     const offset = Number(flags.offset ?? 0),
-      limit = Number(flags.limit ?? 20);
+      limit = Number(flags.limit ?? (flags.out && flags.pendingDownloads ? hits.length : 20));
     return {
       root,
       total: hits.length,
+      ...readingNext(hits, root, [
+        ...groups.map(group => "--group " + quote(group)),
+        ...(triageFilter ? ["--triage " + triageFilter] : []),
+        ...(flags.corePending ? ["--core-pending"] : []),
+        ...(flags.qaPending ? ["--qa-pending"] : []),
+        ...(flags.locatorMissing ? ["--locator-missing"] : []),
+        ...(flags.pendingDownloads ? ["--pending-downloads"] : []),
+        ...(flags.noChildren ? ["--no-children"] : []),
+        ...(flags.match === "all" ? ["--match all"] : []),
+        ...(flags.round ? ["--round " + flags.round] : []),
+        ...(str("doi") ? ["--doi " + quote(str("doi")!)] : []),
+        ...(str("query") ? ["--query " + quote(str("query")!)] : []),
+      ]),
       downloadProgress: downloadProgress(scope),
       offset,
       limit,
@@ -413,12 +477,17 @@ async function main(): Promise<Record<string, unknown>> {
           : {}),
         groups: p.groupNames,
         files: p.files,
+        reading: p.reading,
+        attention: attention(p),
+        materialState: p.materialState,
+        gap: p.gap,
         reference: p.reference,
         identity: p.facts.identityStatus,
         pendingDownload: isPendingDownload(p),
         ...(flags.pendingDownloads
           ? {
               targetPath: p.directory + "/paper.pdf",
+              nextAction: p.gap?.nextAction ?? "用 add 补下正文，或用 library attach 绑定已合法取得的 PDF。",
               surveyRound: p.provenance.surveyRound,
               doi: p.keyInfo.doi,
               arxivId: p.keyInfo.arxivId,
@@ -480,22 +549,22 @@ async function main(): Promise<Record<string, unknown>> {
   const result = await fn.execute(args);
   if (cmd === "guide" || cmd === "get_guidance") return guideForCli(result);
   if (cmd === "download") {
-    const m = result.manifest as {
-      downloadStatus: string;
-      paperIdentityStatus: string;
-    };
+    const m = result.manifest as import("../domain/literature.js").DownloadManifest;
     result.ok =
-      m.downloadStatus === "downloaded" && m.paperIdentityStatus !== "mismatch";
-    result.next =
+      m.downloadStatus === "downloaded";
+    const gap = deriveGap(m);
+    result.gap = gap;
+    result.next = gap?.nextAction ?? (
       m.paperIdentityStatus === "verified"
         ? "已核验。长期保留请使用 import --mode copy"
-        : "请用 verify --file … --expect … 核验正文身份";
+        : "请用 verify --file … --expect … 核验正文身份");
   }
   if (cmd === "verify") result.ok = result.outcome === "verified";
-  if (cmd === "search")
-    result.ok = ["succeeded", "empty"].includes(
-      String((result.sourceOutcome as { outcome: string }).outcome),
-    );
+  if (cmd === "search") {
+    const source = result.sourceOutcome as { outcome: string };
+    result.ok = ["succeeded", "empty"].includes(source.outcome);
+    Object.assign(result, sourceNext([source]), { gap: deriveGap(source) });
+  }
   if (cmd === "export") result.ok = result.inputCount === result.outputCount;
   if (cmd === "resolve")
     result.ok = ["resolved", "probable"].includes(String(result.outcome));
@@ -503,6 +572,9 @@ async function main(): Promise<Record<string, unknown>> {
     const seeds = result.seedResults as {
       sourceOutcomes: { outcome: string }[];
     }[];
+    const outcomes = seeds.flatMap(s => s.sourceOutcomes);
+    for (const outcome of outcomes) Object.assign(outcome, { gap: deriveGap(outcome) });
+    Object.assign(result, sourceNext(outcomes));
     result.ok =
       seeds.length > 0 &&
       seeds.every((s) =>
@@ -512,17 +584,19 @@ async function main(): Promise<Record<string, unknown>> {
       );
   }
   if (cmd === "audit" && result.valid === false) result.ok = false;
-  if (cmd === "corpus" && result.readingHint)
-    result.readingHint = cliText(String(result.readingHint));
   return result;
 }
 
 async function run() {
   let result: Record<string, unknown>;
   try {
-    parse();
+    const parsed = parseArgs(argv, commands, catalogData);
+    words.push(...parsed.words);
+    Object.assign(flags, parsed.flags);
+    if (expert) await bindArguments(flags);
     const data = await main();
     result = { ok: true, traceId, ...data };
+    if (expert && !direct) result = sessionReceipt(result);
     if (!result.ok) process.exitCode = 4;
     if (flags.out) {
       const dest = path.resolve(String(flags.out));
@@ -538,8 +612,8 @@ async function run() {
           warnings,
           next,
           sourceOutcome,
+          gap,
           manifest,
-          readingHint,
           results,
           inputCount,
           outputCount,
@@ -561,8 +635,8 @@ async function run() {
           warnings,
           next,
           sourceOutcome,
+          gap,
           manifest,
-          readingHint,
           detailsPath: dest,
           inputCount,
           outputCount,
@@ -607,9 +681,10 @@ async function run() {
     };
   }
   if (
-    result.traceId === traceId &&
+    !expert && result.traceId === traceId &&
     !flags.help &&
     !flags.version &&
+    words[0] !== "doctor" && words[0] !== "schema" &&
     words.length
   )
     await logEvent({ traceId, operation: words[0], ok: result.ok }).catch(
@@ -618,7 +693,7 @@ async function run() {
       },
     );
   console.log(
-    argv.includes("--json")
+    (flags.json ?? argv.includes("--json"))
       ? JSON.stringify(result)
       : (result.help ?? JSON.stringify(result, null, 2)),
   );

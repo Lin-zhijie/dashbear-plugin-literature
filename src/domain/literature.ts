@@ -1,3 +1,4 @@
+import type { ErrorCategory } from "./literature-gap.js";
 export const literatureSourceValues = [
   "pubmed",
   "arxiv",
@@ -47,8 +48,8 @@ export type DownloadFailureKind = (typeof downloadFailureKindValues)[number];
 
 export const verifyPdfOutcomeValues = [
   "verified",
-  "mismatch",
-  "unreadable",
+  "contradicted",
+  "unconfirmed",
 ] as const;
 export type VerifyPdfOutcome = (typeof verifyPdfOutcomeValues)[number];
 
@@ -57,8 +58,8 @@ export const verifyPdfStatusDetailValues = [
   "verified_by_doi",
   "verified_by_arxiv_id",
   "verified_by_title_and_author",
-  "verified_by_title",
-  "verified_by_first_author",
+  "unconfirmed",
+  "contradicted",
   "ocr_required",
   "invalid_pdf",
   "mismatch",
@@ -68,6 +69,8 @@ export type VerifyPdfStatusDetail = (typeof verifyPdfStatusDetailValues)[number]
 export const paperIdentityStatusValues = [
   "unverified",
   "verified",
+  "contradicted",
+  "unconfirmed",
   "mismatch",
   "unreadable",
 ] as const;
@@ -143,7 +146,7 @@ export interface CitationSourceOutcome {
   outcome: SearchOutcomeStatus;
   retryCount: number;
   retryAfter: string | null;
-  errorCategory: string | null;
+  errorCategory: ErrorCategory | null;
   note: string | null;
   recoverableToday?: boolean;
 }
@@ -291,7 +294,7 @@ export interface SourceOutcome {
   outcome: SearchOutcomeStatus;
   retryCount: number;
   retryAfter: string | null;
-  errorCategory: string | null;
+  errorCategory: ErrorCategory | null;
   note: string | null;
   recoverableToday?: boolean;
   recommendedFallbackSources?: LiteratureSource[];
@@ -460,7 +463,8 @@ export interface DownloadManifest {
   engine: "browser" | "http";
   candidatesTried: string[];
   failureKind: DownloadFailureKind | null;
-  errorCategory?: string | null;
+  errorCategory?: ErrorCategory | null;
+  retryAfter?: string | null;
   errorMessage: string | null;
   warnings: string[];
   alternativeSources?: DownloadAlternativeSource[];
@@ -475,6 +479,8 @@ export interface DownloadLiteratureResult {
 }
 
 export interface VerifyPdfEvidence {
+  source: string;
+  strength: "strong" | "medium" | "weak";
   page: number;
   field: string;
   snippet: string;

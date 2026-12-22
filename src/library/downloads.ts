@@ -1,8 +1,9 @@
+import { attention } from "../core/attention.js";
 import type { LiteratureCorpusEntry } from "../domain/literature-corpus.js";
 
 // Match the ingest decision. Broken external references need relocation, not a second download.
 export function isPendingDownload(paper: LiteratureCorpusEntry) {
-  return !paper.files.pdf && !paper.reference;
+  return attention(paper).downloadGap;
 }
 
 export function downloadProgress(entries: readonly LiteratureCorpusEntry[]) {

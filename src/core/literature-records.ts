@@ -165,6 +165,12 @@ function defaultSourceUrl(source: NormalizeSource, raw: Record<string, unknown>,
 }
 
 export interface NormalizeDownloadEvidenceInput {
+  errorMessage?: string | null | undefined;
+  errorCategory?: import("../domain/literature-gap.js").ErrorCategory | null | undefined;
+  failureKind?: string | null | undefined;
+  retryAfter?: string | null | undefined;
+  fullTextStatus?: string | null | undefined;
+  paperIdentityStatus?: string | null | undefined;
   localPdfPath?: string | undefined;
   downloadStatus?: string | undefined;
   requestedUrl?: string | undefined;
@@ -583,6 +589,12 @@ export function normalizeRawRecord(
     };
     attachDl("local_pdf_path", dl.localPdfPath);
     attachDl("download_status", dl.downloadStatus);
+    // 传输成功与身份核验分开记录，下载失败也要保留可追溯的响应证据。
+    attachDl("download_error", dl.errorMessage);
+    attachDl("download_error_code", dl.errorCategory ?? dl.failureKind);
+    attachDl("retry_after", dl.retryAfter);
+    attachDl("full_text_status", dl.fullTextStatus ?? dl.downloadStatus);
+    attachDl("paper_identity_status", dl.paperIdentityStatus);
     attachDl("final_url", dl.finalUrl);
     attachDl("http_status", dl.httpStatus);
     attachDl("content_type", dl.contentType);
@@ -624,7 +636,7 @@ export function normalizeRawRecord(
       canonical.paper_identity_status = ve.outcome;
       fieldSources.paper_identity_status = [...(fieldSources.paper_identity_status ?? []), { ...veSource }];
     }
-    if (ve.outcome === "verified" || ve.outcome === "mismatch") {
+    if (ve.outcome === "verified" || ve.outcome === "mismatch" || ve.outcome === "contradicted") {
       canonical.pdf_verification_status = canonical.pdf_verification_status ?? "valid_pdf";
       fieldSources.pdf_verification_status = [...(fieldSources.pdf_verification_status ?? []), { ...veSource }];
     }

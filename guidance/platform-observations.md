@@ -9,9 +9,9 @@
 
 - **样本观测 ≠ 全站支持率**：本表仅反映截至 `observedAt` 日期在特定样本与网络条件下的实测情况，严禁当作永久结论。
 - **被验证拦截 ≠ 机构没有订阅**：触发 Cloudflare / hCaptcha / HTTP 403 / WAF 202 只说明静默自动化访问受阻，不能推断学校或机构无全文权限。
-- **下载成功（HTTP 200 合法 PDF）≠ 目标论文**：DOI 或落地页 `arnumber` 若有误，出版商仍会返回另一篇合法 PDF（2026-12-10 实测中曾出现目标 INFOCOM 2005 论文返回同会另一篇 IPStash PDF 的真实案例）。下载时建议传入 `expect` 或下载后立即执行 `literature_verify_pdf` 做身份核验。
+- **下载成功（HTTP 200 合法 PDF）≠ 目标论文**：DOI 或落地页 `arnumber` 若有误，出版商仍会返回另一篇合法 PDF（2026-12-10 实测中曾出现目标 INFOCOM 2005 论文返回同会另一篇 IPStash PDF 的真实案例）。下载时建议传入 `expect` 或下载后立即执行 `dashbear-literature verify` 做身份核验。
 - **收到 `VerificationRequired` 立即停手**：不重试刷、不换 IP、不绕过验证码；优先查看返回的合法 OA 替代线索（arXiv / PMC / OpenReview / 作者主页 / OpenAlex `best_oa_location`），或交由用户在可见浏览器中下载。
-- **校园网与代理切换**：`literature_download` 默认 `useSystemProxy=false`（直连底层网络，避免本机代理干扰校园网 IP 认证）；若处于校外且访问海外主页/存档站出现 DNS 或超时失败，可按需开启 `useSystemProxy=true`。
+- **校园网与代理切换**：`dashbear-literature download` 默认 `useSystemProxy=false`（直连底层网络，避免本机代理干扰校园网 IP 认证）；若处于校外且访问海外主页/存档站出现 DNS 或超时失败，可按需开启 `useSystemProxy=true`。
 
 ---
 

@@ -1,5 +1,4 @@
 const commands: Record<string, string> = {
-  get_guidance: "guide",
   corpus: "library list",
   verify_pdf: "verify",
 };
@@ -38,7 +37,7 @@ export function cliText(text: string) {
       "dashbear-literature normalize --input items.json",
     )
     .replace(
-      /literature_(get_guidance|corpus|verify_pdf|search|citations|resolve|normalize|audit|download|export)\b/g,
+      /literature_(corpus|verify_pdf|search|citations|resolve|normalize|audit|download|export)\b/g,
       (_, id: string) => "dashbear-literature " + (commands[id] ?? id),
     );
 }
@@ -47,11 +46,7 @@ export function guideForCli<T>(value: T): T {
   return JSON.parse(
     JSON.stringify(value, (key, v) => {
       if (key === "instructions" && Array.isArray(v)) return v.map(cliText);
-      if (key === "philosophy" && typeof v === "string")
-        return (
-          "本机用 dashbear-literature guide bootstrap --json 启动，按需用 dashbear-literature guide entry ID。参数见 dashbear-literature schema 命令名。\n\n" +
-          cliText(v)
-        );
+      if (key === "philosophy" && typeof v === "string") return cliText(v);
       return typeof v === "string" &&
         ["content", "summary", "hint", "description", "body"].includes(key)
         ? cliText(v)

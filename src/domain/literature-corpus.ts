@@ -55,7 +55,35 @@ export interface LiteratureCorpusProvenance {
   discoveredInRun: string | null;
 }
 
+/** 一次明确的阅读取舍。缺省保留原记录，不根据分类、报告或文件推测。 */
+export interface LiteratureReading {
+  depth: "core" | "skim" | "excluded";
+  note?: string;
+  decidedAt: string;
+  decidedInRun?: string;
+}
+
+export interface LiteratureAttention {
+  triage: LiteratureReading["depth"] | "untriaged";
+  corePending: boolean;
+  locatorMissing: boolean;
+  qaPending: boolean;
+  downloadGap: boolean;
+}
+
+export type MaterialState = "none" | "reference" | "managed" | "brokenReference";
+
+/** 托管正文优先，只有登记了引用才区分可解析和断链。 */
+export function materialState(pdf: boolean, reference: boolean, reachable: boolean): MaterialState {
+  return pdf ? "managed" : !reference ? "none" : reachable ? "reference" : "brokenReference";
+}
+
 export interface LiteratureCorpusEntry {
+  materialState?: MaterialState;
+  gap?: import("./literature-gap.js").Gap | null;
+  reading?: LiteratureReading;
+  /** 仅在扫描结果中提供，不写回 record.json。 */
+  attention?: LiteratureAttention;
   key: string;
   group: string | null;
   /** 相对课题工作区的目录，例如 literature/papers/packet-classification/arxiv-2408.04390 */

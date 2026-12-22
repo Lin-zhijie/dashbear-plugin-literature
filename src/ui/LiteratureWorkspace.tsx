@@ -1,3 +1,4 @@
+import { materialIssues } from "../core/attention.js";
 import { GroupSidebar, ExportControls } from "./CatalogTools.js";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { PluginHostBridge } from "../types/plugin-contract.js";
@@ -9,6 +10,48 @@ import "./literature.css";
 import { LibraryPanel } from "./LibraryPanel.js";
 import type { Catalog } from "../library/catalog.js";
 import { downloadProgress, isPendingDownload } from "../library/downloads.js";
+
+/** 只在详情页明确保存，不根据文件状态或打开标签自动分诊。 */
+function ReadingChoice({ paper, bridge, refresh }: {
+  paper: LiteratureCorpusEntry;
+  bridge: PluginHostBridge;
+  refresh: () => Promise<void>;
+}) {
+  const [depth, setDepth] = useState<string>(paper.reading?.depth ?? "");
+  const [note, setNote] = useState(paper.reading?.note ?? "");
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+  if (!paper.files.record) return <small>请先建档，再记录阅读分诊。</small>;
+  async function save() {
+    setSaving(true);
+    setError("");
+    try {
+      await bridge.invoke("library.triage", {
+        scopeId: bridge.scope.scopeId, key: paper.key, depth,
+        ...(note.trim() ? { note: note.trim() } : {}),
+      });
+      await refresh();
+    } catch (e) {
+      setError(String(e));
+    } finally {
+      setSaving(false);
+    }
+  }
+  return <div className="literature-reading-choice">
+    <select aria-label="阅读分诊" value={depth} disabled={saving} onChange={e => setDepth(e.target.value)}>
+      <option value="" disabled>待分诊</option>
+      <option value="core">核心精读</option>
+      <option value="skim">背景速览</option>
+      <option value="excluded">偏题排除</option>
+    </select>
+    <input aria-label="分诊说明" value={note} disabled={saving} placeholder="一句话定位或理由"
+      onChange={e => setNote(e.target.value)} />
+    <button type="button" className="db-btn sm" disabled={saving || !depth ||
+      (depth === paper.reading?.depth && note.trim() === (paper.reading.note ?? ""))}
+      onClick={() => void save()}>{saving ? "保存中…" : "保存分诊"}</button>
+    {error && <span role="alert">{error}</span>}
+  </div>;
+}
 
 export type LiteratureViewTab = "catalog" | "browse" | "briefings";
 export type LiteratureGroupBy = "category" | "group" | "year" | "round";
@@ -397,6 +440,7 @@ export const LiteratureWorkspace: React.FC<LiteratureWorkspaceProps> = ({
     ? scopedEntries.filter(entry => entry.category === viewState.categoryFilter)
     : scopedEntries), [scopedEntries, viewState.categoryFilter]);
   const materialEntries = useMemo(() => {
+    const problems = new Set(scan?.issues.map(issue => issue.key));
     return scopedEntries.filter(entry => {
       switch (viewState.artifactFilter) {
         case "pendingDownloads": return isPendingDownload(entry);
@@ -404,11 +448,11 @@ export const LiteratureWorkspace: React.FC<LiteratureWorkspaceProps> = ({
         case "noPdf": return !entry.files.pdf;
         case "ai": return entry.files.aiReport;
         case "human": return entry.files.humanReport;
-        case "issues": return entry.facts.missing.length > 0 || !entry.files.record;
+        case "issues": return problems.has(entry.key) || materialIssues(entry).length > 0;
         default: return true;
       }
     });
-  }, [scopedEntries, viewState.artifactFilter]);
+  }, [scopedEntries, viewState.artifactFilter, scan]);
   const filteredEntries = useMemo(() => {
     const sorted = materialEntries.filter(entry => !viewState.categoryFilter || entry.category === viewState.categoryFilter);
     sorted.sort((a, b) => {
@@ -1129,6 +1173,8 @@ export const LiteratureWorkspace: React.FC<LiteratureWorkspaceProps> = ({
                       </button>
                     )}
                   </div>
+                  <ReadingChoice key={JSON.stringify([scopeId, selectedEntry.key, selectedEntry.reading])}
+                    paper={selectedEntry} bridge={bridge} refresh={() => loadAll(true)} />
                 </div>
 
                 <div className="literature-reader-tabs">
@@ -1256,7 +1302,7 @@ export const LiteratureWorkspace: React.FC<LiteratureWorkspaceProps> = ({
                             <strong>{viewState.docTab === "ai" ? "尚未生成 AI 精读报告" : "尚未记录人工笔记"}</strong>
                             <span>
                               {viewState.docTab === "ai"
-                                ? "让 AI 通读正文后落盘写入 report-ai.md，或点击右上角手动编写。"
+                                ? "先用 library triage 分诊。仅核心论文通读正文后写入 report-ai.md，速览和偏题只留一句话定位。"
                                 : "report-human.md 对 AI 严格只读，点击右上角「新建笔记」开始记录。"}
                             </span>
                           </div>

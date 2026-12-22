@@ -519,3 +519,21 @@ button.lit-disclose { height: 30px; }
 .literature-table :is(th,td):first-child { text-align: center; padding-inline: 4px; }
 
 .literature-embedded-root .db-prose ::selection { background-color: rgba(49, 148, 255, .28); }
+
+/* 分诊属于当前论文，窄窗下允许输入框与操作换行。 */
+.literature-reading-choice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 8px;
+}
+.literature-reading-choice input { flex: 1 1 12rem; min-width: 0; }
+.literature-reading-choice :is(input, select) {
+  padding: 4px 8px;
+  font: inherit;
+  color: inherit;
+  background: transparent;
+  border: 1px solid currentColor;
+  border-radius: 6px;
+}

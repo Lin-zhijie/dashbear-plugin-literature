@@ -1,3 +1,4 @@
+import { deriveGap } from "../domain/literature-gap.js";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
@@ -13,16 +14,18 @@ import {
   type DownloadLiteratureResult,
 } from "../domain/literature.js";
 import {
+  decidePublication,
   downloadLiteraturePdf,
   extractPdfTextAndMetadata,
   validatePdfBytes,
-  verifyPdfIdentity,
   type DownloadRuntime,
 } from "../core/literature-download.js";
+import { LiteratureSourceClient } from "../core/literature-sources.js";
 import { readSinglePaper } from "../core/literature-corpus.js";
-import { atomic, digest, json, locked, segment, within } from "./storage.js";
-import { normalizeItem, rememberSource, type Source } from "./import.js";
-import { folderOf, folderParts, withFolders } from "./folders.js";
+import { bindMaterial } from "./material.js";
+import { digest, locked, segment, within } from "./storage.js";
+import { normalizeItem, type Source } from "./import.js";
+import { prepareGroups, folderOf, folderParts, withFolders } from "./folders.js";
 import { assign, findGroup, loadGroups, suggest } from "./groups.js";
 import { recordAt, scanLibrary, syncSnapshot } from "./catalog.js";
 import { isPendingDownload } from "./downloads.js";
@@ -32,7 +35,8 @@ export const options = z.object({
   dryRun: z.boolean().default(false),
   groups: z.array(z.string()).default([]),
   round: z.number().int().min(1).max(999).optional(),
-  folder: z.string().optional(),
+  folder: z.string().min(1).optional(),
+  createGroup: z.boolean().default(false),
   online: z.boolean().default(false),
   metadataOnly: z.boolean().default(false),
   engine: z.enum(["browser", "http", "auto"]).default("auto"),
@@ -156,16 +160,53 @@ async function readLocal(file: string) {
   };
 }
 
+// 只填空缺并保留字段来源。PDF 只能提供题名和作者，不推断年份与出版物。
+function fillMissing(item: Item, fields: Partial<Pick<Item, "title" | "authors" | "year" | "venue">>,
+  platform: string, url: string | null, pdf = false) {
+  const filled: string[] = [];
+  for (const [key, value] of Object.entries(fields)) {
+    const prev = item[key as keyof Item];
+    if ((Array.isArray(prev) ? prev.length : prev) || !(Array.isArray(value) ? value.length : value)) continue;
+    Object.assign(item, { [key]: value });
+    (item.field_sources ??= {})[key] = [{ platform, source_url: url,
+      checked_at: new Date().toISOString(), evidence_type: pdf ? "pdf_text" : "source_metadata" }];
+    filled.push(key);
+  }
+  return filled;
+}
+
 async function one(
   root: string,
   source: Source,
   opts: Options,
   runtime: DownloadRuntime,
+  client: LiteratureSourceClient,
   batch?: Awaited<ReturnType<typeof scanLibrary>>,
 ) {
   if (source.error) throw new Error(source.error);
   const item = normalizeItem(source.data);
-  if (opts.folder) opts.folder.split("/").forEach(segment);
+  const snapshot = batch ?? (await scanLibrary(root));
+  const existing = opts.online ? match(snapshot.entries, item) : undefined;
+  // 重复收录完整正文、预览均不发请求。来源不可用时仍可继续核验原文。
+  if (opts.online && !opts.dryRun && (!existing || isPendingDownload(existing)) &&
+      (item.doi || item.arxivId || item.pmid) &&
+      (!item.title || !item.authors?.length || !item.year || !item.venue)) {
+    const resolved = await client.resolve({
+      ...(item.doi && { doi: item.doi }), ...(item.arxivId && { arxivId: item.arxivId }),
+      ...(item.pmid && { pmid: item.pmid }), timeoutMs: 5000, maxRetries: 0,
+    }).catch(() => null);
+    const candidate = resolved?.outcome === "resolved" && resolved.candidates.find(c => {
+      const requested = parseArxivId(item.arxivId), actual = parseArxivId(c.arxivId);
+      if (requested?.version && actual?.version && requested.version !== actual.version) return false;
+      const ids = [[item.doi, c.doi], [item.pmid, c.pmid],
+        [requested?.base, actual?.base]].filter(([a,b]) => a && b);
+      return ids.length && ids.every(([a,b]) => a === b);
+    });
+    if (candidate) {
+      const { title, authors, year, venue, source, url } = candidate;
+      fillMissing(item, { title, authors, year, venue }, source, url ?? urlFor(item));
+    }
+  }
   const expect = {
     ...(item.doi ? { doi: item.doi } : {}),
     ...(item.title ? { title: item.title } : {}),
@@ -178,12 +219,16 @@ async function one(
     item.doi ??= local.doi;
     item.arxivId ??= local.arxivId ?? null;
   }
-  const snapshot = batch ?? (await scanLibrary(root));
   const book = await loadGroups(root, snapshot);
-  for (const id of opts.groups)
-    if (findGroup(book.groups, id).kind !== "manual")
-      throw new Error("只能手动加入普通组");
+  await prepareGroups(root, snapshot, book, opts.groups, opts.createGroup, true);
   const initial = match(snapshot.entries, item, local?.hash);
+  // 补下已有书目时，调用方只给标识也要以库内题名和首作者核验。
+  if (initial) {
+    if (initial.keyInfo.doi) expect.doi = initial.keyInfo.doi;
+    if (initial.name) expect.title = initial.name;
+    if (initial.keyInfo.authors[0]) expect.firstAuthor = initial.keyInfo.authors[0];
+    if (initial.keyInfo.arxivId) expect.arxivId = initial.keyInfo.arxivId;
+  }
   const hint = suggest(book.groups, [
     {
       title: item.title,
@@ -209,23 +254,14 @@ async function one(
     !opts.metadataOnly &&
     (!initial || isPendingDownload(initial)) &&
     url;
-  const copy = !!local && opts.mode === "copy";
   const stage = await within(root, "literature", ".staging", randomUUID());
   const tmp = path.join(stage, "paper.pdf");
   let result: DownloadLiteratureResult | undefined;
-  let hash = local?.hash,
-    candidate: string | undefined,
-    issue: string | undefined;
-  let verify =
-    source.file && (expect.doi || expect.arxivId || expect.title)
-      ? await verifyPdfIdentity({ pdfPath: source.file, expect })
-      : undefined;
-  if (verify?.outcome === "mismatch")
-    throw new Error("本地 PDF 身份与指定论文不符，原件未动 " + verify.note);
+  let pdfFields: string[] = [];
+  let hash = local?.hash, issue: string | undefined;
   try {
-    if (copy || download) await fs.mkdir(stage, { recursive: true });
-    if (copy) await fs.writeFile(tmp, local!.buf, { flag: "wx" });
     if (download) {
+      await fs.mkdir(stage, { recursive: true });
       result = await downloadLiteraturePdf(
         {
           url: download,
@@ -239,31 +275,15 @@ async function one(
         },
         runtime,
       );
-      verify = result.identityCheck;
-      if (
-        result.path &&
-        (verify?.outcome !== "verified" ||
-          verify.statusDetail === "verified_by_first_author")
-      ) {
-        candidate = await within(
-          root,
-          "literature",
-          "qa-failed",
-          path.basename(stage),
-          "candidate.pdf",
-        );
-        await fs.mkdir(path.dirname(candidate), { recursive: true });
-        await fs.rename(tmp, candidate);
-        issue = "待核对 " + (verify?.outcome ?? "unverified");
-      } else if (!result.path)
-        issue = result.manifest.errorMessage ?? "未取得全文";
-      else hash = result.manifest.sha256 ?? digest(await fs.readFile(tmp));
+      const check = result.identityCheck;
+      if (!result.path || !check || decidePublication(check) !== "publish")
+        issue = result.manifest.errorMessage ?? "未取得已核验全文";
+      else {
+        hash = result.manifest.sha256 ?? digest(await fs.readFile(tmp));
+        const { title, authors } = check.found;
+        pdfFields = fillMissing(item, { title, authors }, "literature_verify_pdf", url, true);
+      }
     }
-    const savingPdf = copy || !!(download && hash && !issue);
-    const external =
-      source.file && local && !copy
-        ? await rememberSource(source.file, local.hash)
-        : undefined;
     const publish = async () => {
       const scan = batch ?? (await scanLibrary(root));
       const old = match(scan.entries, item, hash);
@@ -277,12 +297,9 @@ async function one(
       )
         throw new Error("需要先处理重复目录或记录异常 " + key);
       const groupBook = await loadGroups(root, scan);
-      const primary = opts.groups[0]
-        ? findGroup(groupBook.groups, opts.groups[0])
-        : undefined;
-      const folder =
-        opts.folder ||
-        (primary ? folderOf(groupBook.groups, primary) : undefined);
+      const selected = await prepareGroups(root, scan, groupBook, opts.groups, opts.createGroup);
+      const primary = selected[0];
+      const folder = primary?.folder;
       let dir = old
         ? await within(root, old.directory)
         : await within(
@@ -299,17 +316,6 @@ async function one(
             raw: null,
             target: path.join(dir, "record.json"),
           };
-      if (old && hash && (old.files.pdf || old.reference)) {
-        const last = old.files.pdf
-          ? digest(
-              await fs.readFile(await within(dir, old.pdfFile ?? "paper.pdf")),
-            )
-          : old.materialHash;
-        if (last !== hash)
-          throw new Error("相同论文已有不同正文，保留原件 " + old.directory);
-      }
-      const attach =
-        !!hash && !old?.files.pdf && (savingPdf || !old?.reference);
       const record = { ...before.record };
       const values = {
         ...item,
@@ -318,87 +324,57 @@ async function one(
           item.discoveredVia ?? (opts.online ? "keyword" : "manual"),
         surveyRound: item.surveyRound ?? opts.round,
       };
-      for (const [k, v] of Object.entries(values))
-        if (v != null && record[k] == null && v !== "") record[k] = v;
+      const provenance = { ...(record.field_sources as object) };
+      for (const [k, v] of Object.entries(values)) {
+        if (k === "field_sources" || v == null || v === "") continue;
+        if (record[k] == null || record[k] === "" || (Array.isArray(record[k]) && !record[k].length)) {
+          record[k] = v;
+          const field = k === "arxivId" ? "arxiv_id" : k === "pmid" ? "pubmed_id" : k;
+          if (item.field_sources?.[field]) Object.assign(provenance, { [field]: item.field_sources[field] });
+        }
+      }
+      if (Object.keys(provenance).length) record.field_sources = provenance;
       record.schemaVersion ??= 2;
       record.key ??= key;
 
-      if (attach) {
-        const stat = external ? undefined : await fs.stat(tmp);
-        record.material = external ?? {
-          kind: "managed",
-          sha256: hash,
-          size: stat?.size,
-          mtimeMs: stat?.mtimeMs,
-        };
-      }
-      if (attach || (!old?.files.pdf && !old?.reference && result)) {
-        const { pdfPath: _, ...verification } = verify ?? { pdfPath: "" };
+      let candidate: string | undefined;
+      if (!old?.files.pdf && !old?.reference && result) {
+        // 候选永远位于 papers 之外，清单只把正文目标路径视为已发布。
+        if (decidePublication(result.identityCheck) === "review" && result.quarantinedPath) {
+          const target = await within(root, "literature", "review", randomUUID() + ".pdf");
+          await fs.mkdir(path.dirname(target), { recursive: true });
+          await fs.link(result.quarantinedPath, target);
+          candidate = path.relative(root, target);
+        }
+        const { pdfPath: _, ...verification } = result.identityCheck ?? {};
+        const previous = { ...(record.evidence as Record<string, unknown> | undefined) };
+        if (previous.candidate) {
+          // 新回执不能指向旧下载；保留旧候选与核验依据的对应关系。
+          previous.history = [...(Array.isArray(previous.history) ? previous.history : []),
+            { candidate: previous.candidate, verification: previous.verification, checkedAt: previous.checkedAt }];
+          delete previous.candidate;
+          delete previous.verification;
+        }
         record.evidence = {
-          ...((record.evidence as object) ?? {}),
-          paperIdentityStatus: verify?.outcome ?? "unverified",
+          ...previous,
+          ...(result.identityCheck && { verification }),
+          ...(candidate && { candidate }),
+          ...(pdfFields.length && { pdfFields }),
+          paperIdentityStatus: result.manifest.paperIdentityStatus,
           checkedAt: new Date().toISOString(),
-          ...(hash ? { sha256: hash } : {}),
-          verification,
-          ...(result
-            ? {
-                downloadStatus: result.manifest.downloadStatus,
-                manifest: result.manifest,
-              }
-            : {}),
-          ...(candidate ? { candidate: path.relative(root, candidate) } : {}),
+          downloadStatus: result.manifest.downloadStatus,
+          manifest: result.manifest,
         };
       }
-      if (!old) {
-        const fresh = await within(
-          root,
-          "literature",
-          ".staging",
-          randomUUID(),
-        );
-        await fs.mkdir(fresh, { recursive: true });
-        try {
-          await fs.writeFile(path.join(fresh, "record.json"), json(record), {
-            flag: "wx",
-          });
-          if (savingPdf) await fs.link(tmp, path.join(fresh, "paper.pdf"));
-          await fs.mkdir(path.dirname(dir), { recursive: true });
-          if (
-            await fs.lstat(dir).then(
-              () => true,
-              (e) => {
-                if (e.code === "ENOENT") return false;
-                throw e;
-              },
-            )
-          )
-            throw new Error("目录已存在 " + dir);
-          await fs.rename(fresh, dir);
-        } finally {
-          await fs.rm(fresh, { recursive: true, force: true });
-        }
-      } else {
-        const pdf = path.join(dir, "paper.pdf");
-        if (attach && savingPdf) await fs.link(tmp, pdf);
-        try {
-          if (JSON.stringify(record) !== JSON.stringify(before.record))
-            await atomic(before.target, json(record), before.raw);
-        } catch (error) {
-          if (attach && savingPdf) {
-            const [a, b] = await Promise.all([
-              fs.lstat(tmp, { bigint: true }),
-              fs.lstat(pdf, { bigint: true }),
-            ]);
-            if (
-              a.ino === b.ino &&
-              a.dev === b.dev &&
-              digest(await fs.readFile(pdf)) === hash
-            )
-              await fs.unlink(pdf);
-          }
-          throw error;
-        }
-      }
+      const attach = await bindMaterial({
+        root, entry: old, dir, before, record, expectedHash: hash,
+        ...(Object.keys(expect).length && { independent: expect }),
+        file: source.file ?? (download && hash ? tmp : undefined),
+        mode: source.file && opts.mode === "reference" ? "reference" : "managed",
+      }).catch(async error => {
+        if (candidate) await fs.unlink(path.join(root, candidate));
+        throw error;
+      });
       let added: string[] = [];
       try {
         const grouping =
@@ -420,7 +396,7 @@ async function one(
             groupBook.groups,
             scan.entries,
             [key],
-            opts.groups,
+            selected.map(g => g.id),
             !old,
           );
           const paper = scan.entries.find((e) => e.key === key)!;
@@ -430,15 +406,6 @@ async function one(
               if (!paper.group) {
                 const folder = folderOf(groupBook.groups, first);
                 await io.place(paper, folder);
-              }
-              if (
-                paper.group &&
-                first.kind === "manual" &&
-                folderOf(groupBook.groups, first) === paper.group
-              ) {
-                first.folder = paper.group;
-                if (!scan.groups.some((g) => g.name === paper.group))
-                  scan.groups.push({ name: paper.group, entries: 1 });
               }
               await groupBook.save();
             });
@@ -462,6 +429,7 @@ async function one(
         key,
         directory: path.relative(root, dir),
         paperReused: !!old,
+        materialAdded: attach,
         groupsAdded: added,
         suggestions: hint,
         identity: (record.evidence as { paperIdentityStatus?: string })
@@ -469,13 +437,15 @@ async function one(
         material: record.material ?? "metadata",
         url,
         issue,
-        candidate,
+        gap: issue && result ? deriveGap(result.manifest) : null,
+        ...(candidate && { reviewCandidate: candidate }),
+        ...(result?.identityCheck && { found: result.identityCheck.found }),
         details: result?.manifest,
       };
     };
     return batch ? await publish() : await locked(root, publish);
   } finally {
-    if (copy || download) await fs.rm(stage, { recursive: true, force: true });
+    if (download) await fs.rm(stage, { recursive: true, force: true });
   }
 }
 
@@ -486,6 +456,9 @@ export async function ingest(
   runtime: DownloadRuntime = {},
 ) {
   const opts = options.parse(input);
+  const client = new LiteratureSourceClient(runtime);
+  if (opts.folder) opts.groups = [opts.folder, ...opts.groups];
+  opts.groups = [...new Set(opts.groups)];
   if (!sources.length) throw new Error("没有可导入的文件或记录");
   // Hold the writer lock per bounded local chunk. Network requests never own it.
   async function processChunk(
@@ -500,7 +473,7 @@ export async function ingest(
         results.push({
           index,
           label: source.label,
-          ...(await one(root, source, opts, runtime, batch)),
+          ...(await one(root, source, opts, runtime, client, batch)),
         });
       } catch (error) {
         results.push({
@@ -516,7 +489,7 @@ export async function ingest(
   const results = [];
   if (opts.dryRun)
     results.push(...(await processChunk(0, sources, await scanLibrary(root))));
-  else if ((opts.online && !opts.metadataOnly) || sources.length === 1)
+  else if (opts.online || sources.length === 1)
     results.push(...(await processChunk(0, sources)));
   else
     for (let i = 0; i < sources.length; i += 250) {
@@ -535,7 +508,14 @@ export async function ingest(
   }
   const summary: Record<string, number> = { received: results.length };
   for (const r of results) summary[r.status] = (summary[r.status] ?? 0) + 1;
+  const hints = [];
+  if (summary.review) hints.push("用 library check --out gaps.json 核查失败原因和合法替代线索。");
+  if (!opts.dryRun && results.some(r => "materialAdded" in r && r.materialAdded))
+    hints.push("新增正文请先用 library triage 明确分诊，按需选择 core、skim 或 excluded。用 dashbear-literature library triage --help 查看参数。");
+  if (!opts.groups.length && !opts.folder && results.some(r => r.status !== "failed"))
+    hints.push("用 --group 指定已有组，新建需 --create-group。已入库论文可用 group add 组名 --ungrouped。");
   return {
+    ...(hints.length ? { next: hints } : {}),
     ok: !summary.failed && !summary.review && !warnings.length,
     root,
     dryRun: opts.dryRun,

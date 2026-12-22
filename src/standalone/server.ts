@@ -18,16 +18,6 @@ import { assertInside } from "../core/filesystem.js";
 import { checkLiteratureRuntime } from "../core/runtime-check.js";
 import { LITERATURE_MANIFEST } from "../manifest.js";
 import {
-  inspectAllLiteratureClients,
-  inspectLiteratureAntigravity,
-  inspectLiteratureCodex,
-  inspectLiteratureDsh,
-  inspectLiteratureMcode,
-  unregisterLiteratureAntigravity,
-  unregisterLiteratureCodex,
-  unregisterLiteratureDsh,
-} from "./client-registration.js";
-import {
   ensureLiteratureConfig,
   saveLiteratureWorkspaces,
   type ResolvedLiteratureConfig,
@@ -118,7 +108,6 @@ function openPathInOs(target: string): Promise<void> {
 export interface RunningLiteratureServer {
   server: Server;
   port: number;
-  endpoint: string;
   uiUrl: string;
   config: ResolvedLiteratureConfig;
   close(): Promise<void>;
@@ -172,7 +161,6 @@ export async function startLiteratureStandaloneServer(options: {
           sendJson(res, 200, {
             name: LITERATURE_MANIFEST.standaloneName,
             version: LITERATURE_MANIFEST.version,
-            endpoint: config.endpoint,
             uiUrl: `http://127.0.0.1:${config.port}/`,
             configPath: config.configPath,
             scope: currentScope(),
@@ -262,36 +250,6 @@ export async function startLiteratureStandaloneServer(options: {
           return;
         }
 
-        // 3. Independent Client Connection & Registration APIs
-        if (pathname === "/api/clients" && req.method === "GET") {
-          const clients = await inspectAllLiteratureClients(config.endpoint, config.token);
-          sendJson(res, 200, { endpoint: config.endpoint, clients });
-          return;
-        }
-
-        const clientMatch = /^\/api\/clients\/(codex|dsh|mcode|antigravity)\/(unregister|inspect)$/.exec(pathname);
-        if (clientMatch && req.method === "POST") {
-          const [, clientName, op] = clientMatch;
-          let status;
-          if (clientName === "codex") {
-            status = op === "unregister"
-                ? await unregisterLiteratureCodex(config.endpoint, config.token)
-                : await inspectLiteratureCodex(config.endpoint, config.token);
-          } else if (clientName === "dsh") {
-            status = op === "unregister"
-                ? await unregisterLiteratureDsh(config.endpoint, config.token)
-                : await inspectLiteratureDsh(config.endpoint, config.token);
-          } else if (clientName === "antigravity") {
-            status = op === "unregister"
-                ? await unregisterLiteratureAntigravity(config.endpoint, config.token)
-                : await inspectLiteratureAntigravity(config.endpoint, config.token);
-          } else {
-            status = await inspectLiteratureMcode(config.endpoint, config.token);
-          }
-          sendJson(res, 200, status);
-          return;
-        }
-
         if (pathname.startsWith("/workspace-preview/")) {
           const workspace = config.activeWorkspace;
           const base = previewBase(workspace);
@@ -357,6 +315,9 @@ export async function startLiteratureStandaloneServer(options: {
           return;
         }
 
+        // 未实现的管理接口应返回 404，不能落入前端路由而返回 HTML 成功页。
+        if (pathname.startsWith("/api/")) return sendJson(res, 404, { error: "Unknown API" });
+
         // 5. Static Showcase UI (dist-ui/)
         const relUi = pathname === "/" ? "index.html" : pathname.replace(/^\/+/, "");
         let filePath = assertInside(uiDistDir, path.join(uiDistDir, relUi));
@@ -396,14 +357,12 @@ export async function startLiteratureStandaloneServer(options: {
   config = {
     ...config,
     port: boundPort,
-    endpoint: `http://${config.host}:${boundPort}/mcp`,
   };
   const uiUrl = `http://${config.host}:${boundPort}/`;
 
   return {
     server,
     port: boundPort,
-    endpoint: config.endpoint,
     uiUrl,
     config,
     async close() {

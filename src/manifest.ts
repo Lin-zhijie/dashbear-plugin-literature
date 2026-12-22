@@ -38,7 +38,7 @@ export const LITERATURE_MANIFEST: PluginManifest = {
   layer1: {
     title: "文献台（literature）",
     triggerScenarios: ["文献调研", "引文扩展", "论文阅读与精读", "领域分析与简报", "论文下载核验与语料整理"],
-    coverage: "学术文献多源关键词检索、前后向引文与多锚点共引、权威标识取证、待下载论文与进度查询、PDF 下载与身份核验、论文精读报告落盘、领域分析简报整理、论文入库、手动导入与智能多分组。可用本机 dashbear-literature --help 发现命令。",
+    coverage: "学术文献多源关键词检索、前后向引文与多锚点共引、权威标识取证、待下载论文与进度查询、PDF 下载与身份核验、阅读分诊与核心论文精读、领域分析简报整理、论文入库、手动导入与智能多分组。可用本机 dashbear-literature --help 发现命令。",
     assetLocation: "`<课题工作区>/literature/papers/[<group>/]<key>/`（正文与精读报告）及 `<课题工作区>/literature/briefings/`（领域简报）。",
     bootstrapTool:'literature_get_guidance(category="bootstrap")',
     tools: LITERATURE_TOOL_NAMES,

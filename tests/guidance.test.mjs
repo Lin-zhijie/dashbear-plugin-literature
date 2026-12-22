@@ -48,6 +48,25 @@ test("includes literature_workflow Playbooks alongside all 7 legacy academic_sea
   assert.match(snapshot.philosophy, /gent_lit_wf_survey/);
   assert.match(snapshot.philosophy, /gent_lit_wf_deep_read/);
 
+  for (const mode of ["embedded", "standalone"]) {
+    const guide = await queryLiteratureGuidance({ category: "bootstrap" }, mode, { overridePath });
+    assert.ok(["missing","node","native"].includes(guide.cli.kind));
+    if (guide.cli.kind !== "missing") {
+      assert.ok(path.isAbsolute(guide.cli.path));
+      assert.match(guide.cli.help, /library triage --help$/);
+      assert.match(guide.cli.doctor, /doctor --json$/);
+    }
+    assert.ok(guide.philosophy.length <= 3000);
+    // Wave 2 的入口预算以 Wave 1 实测值为界，不将新增命令手册放回总纲。
+    assert.ok(guide.philosophy.length <= (mode === "embedded" ? 782 : 762));
+    assert.ok(JSON.stringify(guide.entryIndex).length <= 1832);
+    if (mode === "embedded") assert.match(guide.philosophy, /MCP 工具 literature_get_guidance/);
+    assert.ok(JSON.stringify(guide.entryIndex).length <= 3000);
+    for (const row of guide.entryIndex)
+      assert.deepEqual(Object.keys(row).sort(), ["id", "summary", "title", "triggers"]);
+    assert.match(guide.philosophy, /先分诊.*core.*skim.*excluded/);
+    assert.doesNotMatch(guide.philosophy, /只要用户要求|9 个无状态|literature_corpus/);
+  }
   const entryIds = snapshot.entries.map(e => e.id);
   for (const id of [...WORKFLOW_ENTRY_IDS, ...LEGACY_ENTRY_IDS]) {
     assert.ok(entryIds.includes(id), `missing builtin entry ${id}`);
@@ -69,6 +88,11 @@ test("includes literature_workflow Playbooks alongside all 7 legacy academic_sea
   assert.match(deepRead?.content ?? "", /library prepare/);
   assert.match(deepRead?.content ?? "", /report-human\.md/);
   assert.match(deepRead?.content ?? "", /替换题名/);
+  assert.match(deepRead.content, /已分诊为 .*core/);
+  assert.match(deepRead.content, /corePending/);
+  for (const entry of snapshot.entries)
+    assert.doesNotMatch(entry.content, /读论文 =|literature_(?:search|corpus|citations|normalize|audit|download|verify_pdf|resolve|export)\b/);
+  assert.match(snapshot.entries.find(e => e.id === "gent_lit_master_guide").content, /1 个引导 MCP.*literature_get_guidance.*9 项业务/);
 
   const wfQuery = await queryLiteratureGuidance({ category: "literature_workflow" }, "embedded", { overridePath });
   assert.deepEqual(wfQuery.entries?.map(e => e.id), WORKFLOW_ENTRY_IDS);

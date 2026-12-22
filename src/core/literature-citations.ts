@@ -1,3 +1,4 @@
+import { httpCategory, type ErrorCategory } from "../domain/literature-gap.js";
 import { promises as fs } from "node:fs";
 import path from "node:path";
 import {
@@ -34,7 +35,7 @@ interface HttpAttemptResult {
   retryCount: number;
   retryAfter: string | null;
   failureOutcome: Exclude<SearchOutcomeStatus, "succeeded" | "empty"> | null;
-  errorCategory: string | null;
+  errorCategory: ErrorCategory | null;
   note: string | null;
 }
 
@@ -479,7 +480,7 @@ export class LiteratureCitationsClient {
             retryCount,
             retryAfter: lastRetryAfter,
             failureOutcome: "unavailable",
-            errorCategory: `http_${response.status}`,
+            errorCategory: httpCategory(response.status),
             note: `Source ${source} returned HTTP ${response.status}.`,
           };
         }
@@ -595,7 +596,7 @@ export class LiteratureCitationsClient {
           outcome: "unavailable",
           retryCount: attempt.retryCount,
           retryAfter: attempt.retryAfter,
-          errorCategory: `http_${attempt.httpStatus}`,
+          errorCategory: httpCategory(attempt.httpStatus),
           note: `Crossref returned HTTP ${attempt.httpStatus}.`,
         },
         entries: [],
@@ -710,7 +711,7 @@ export class LiteratureCitationsClient {
           outcome: "unavailable",
           retryCount: attempt.retryCount,
           retryAfter: attempt.retryAfter,
-          errorCategory: `http_${attempt.httpStatus}`,
+          errorCategory: httpCategory(attempt.httpStatus),
           note: `Semantic Scholar returned HTTP ${attempt.httpStatus}.`,
         },
         entries: [],
@@ -822,7 +823,7 @@ export class LiteratureCitationsClient {
           outcome: "unavailable",
           retryCount: workAttempt.retryCount,
           retryAfter: workAttempt.retryAfter,
-          errorCategory: `http_${workAttempt.httpStatus}`,
+          errorCategory: httpCategory(workAttempt.httpStatus),
           note: `OpenAlex returned HTTP ${workAttempt.httpStatus}.`,
         },
         entries: [],
@@ -936,7 +937,7 @@ export class LiteratureCitationsClient {
           outcome: "unavailable",
           retryCount: listAttempt.retryCount,
           retryAfter: listAttempt.retryAfter,
-          errorCategory: `http_${listAttempt.httpStatus}`,
+          errorCategory: httpCategory(listAttempt.httpStatus),
           note: `OpenAlex list query returned HTTP ${listAttempt.httpStatus}.`,
         },
         entries: [],
@@ -1045,7 +1046,7 @@ export class LiteratureCitationsClient {
           outcome: "unavailable",
           retryCount: attempt.retryCount,
           retryAfter: attempt.retryAfter,
-          errorCategory: `http_${attempt.httpStatus}`,
+          errorCategory: httpCategory(attempt.httpStatus),
           note: `OpenCitations returned HTTP ${attempt.httpStatus}.`,
         },
         entries: [],

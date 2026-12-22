@@ -1,4 +1,3 @@
-import { randomBytes } from "node:crypto";
 import { promises as fs } from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -6,7 +5,6 @@ import path from "node:path";
 export interface LiteratureConfigFile {
   host: "127.0.0.1";
   port: number;
-  token: string;
   activeWorkspace: string;
   workspaces: string[];
   traceLogPath?: string;
@@ -17,8 +15,6 @@ export interface ResolvedLiteratureConfig {
   dataDir: string;
   host: "127.0.0.1";
   port: number;
-  endpoint: string;
-  token: string;
   activeWorkspace: string;
   workspaces: string[];
   traceLogPath: string;
@@ -61,9 +57,6 @@ export async function ensureLiteratureConfig(options: {
   }
 
   const fallbackRoot = path.resolve(options.defaultWorkspace ?? process.cwd());
-  const token = typeof parsed?.token === "string" && parsed.token.length >= 24
-    ? parsed.token
-    : randomBytes(32).toString("hex");
   const port = typeof options.port === "number"
     ? options.port
     : (typeof parsed?.port === "number" && parsed.port >= 0 && parsed.port <= 65535 ? parsed.port : 37631);
@@ -93,12 +86,11 @@ export async function ensureLiteratureConfig(options: {
   const nextFile: LiteratureConfigFile = {
     host: "127.0.0.1",
     port: port === 0 ? 37631 : port,
-    token,
     activeWorkspace,
     workspaces,
     traceLogPath,
   };
-  if (parsed === undefined || parsed.token !== token) {
+  if (parsed === undefined) {
     await writeAtomic(target, `${JSON.stringify(nextFile, null, 2)}\n`);
   }
 
@@ -107,8 +99,6 @@ export async function ensureLiteratureConfig(options: {
     dataDir,
     host: "127.0.0.1",
     port,
-    endpoint: `http://127.0.0.1:${port}/mcp`,
-    token,
     activeWorkspace,
     workspaces,
     traceLogPath,
@@ -137,7 +127,6 @@ export async function saveLiteratureWorkspaces(
   const file: LiteratureConfigFile = {
     host: config.host,
     port: config.port,
-    token: config.token,
     activeWorkspace,
     workspaces,
     traceLogPath: config.traceLogPath,

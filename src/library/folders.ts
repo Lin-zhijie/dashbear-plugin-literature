@@ -1,7 +1,7 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import type { LiteratureCorpusScan as Scan } from "../domain/literature-corpus.js";
-import { findGroup, type Group, type groupEdit } from "./groups.js";
+import { editGroups, findGroup, type loadGroups, type Group, type groupEdit } from "./groups.js";
 import { missing, segment, within } from "./storage.js";
 
 type Manual = Extract<Group, { kind: "manual" }>;
@@ -196,4 +196,45 @@ export async function applyGroupFolders(
     for (const p of scan.entries)
       if (p.group) p.group = change(p.group) || null;
   }
+}
+
+/** 入库前统一解析普通组。预览只在内存校验，正式登记须在入库写锁内。 */
+export async function prepareGroups(root: string, scan: Scan, book: Awaited<ReturnType<typeof loadGroups>>,
+  tokens: string[], create: boolean, preview = false) {
+  const { groups } = book;
+  const selected: Manual[] = [];
+  const ensure = new Set<string>();
+  for (const token of tokens) {
+    let current: Group | undefined;
+    if (groups.some(g => g.id === token || g.name === token || (g.kind === "manual" && g.folder === token))) {
+      current = findGroup(groups, token);
+    } else {
+      if (!create) throw new Error("未找到组 " + token + "，创建请显式传 --create-group");
+      for (const name of folderParts(token, scan)) {
+        const parent: string | undefined = current?.id;
+        current = groups.find(g => g.parentId === parent && g.name === name)
+          ?? editGroups(groups, scan.entries, { action: "create", parent, name });
+        if (current.kind !== "manual") throw new Error("不能归入智能组或在其下建组");
+        if (!current.folder) {
+          current.folder = folderOf(groups, current);
+          ensure.add(current.folder);
+        }
+      }
+    }
+    if (current?.kind !== "manual") throw new Error("只能手动加入普通组");
+    if (!current.folder) {
+      current.folder = folderOf(groups, current);
+      ensure.add(current.folder);
+    }
+    selected.push(current);
+  }
+  if (!preview && selected.length) {
+    await withFolders(root, scan, async io => {
+      for (const folder of ensure) await io.ensure(folder);
+      await book.save();
+    });
+    for (const name of ensure)
+      if (!scan.groups.some(g => g.name === name)) scan.groups.push({ name, entries: 0 });
+  }
+  return selected;
 }

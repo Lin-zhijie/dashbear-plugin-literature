@@ -16,7 +16,7 @@
 | **半导体器件、工艺与新型存储** | **IEDM**（器件旗舰）、**VLSI Symposium (Technology)**、IRPS（可靠性） | **IEEE TED**、**IEEE EDL**、Nature Electronics | 先进制程（FinFET/GAA/CFET）、RRAM/MRAM/PCM/FeFET 等新型存储、耐久性/保持力与器件良率 |
 | **AI 芯片、存内计算（CIM）与芯片体系交叉** | **ISSCC** + **VLSI** + **ISCA** / **MICRO** / **HPCA** / **DAC** | **IEEE JSSC** + **IEEE TCAD** + **IEEE TC** | 兼顾电路级能效实测与体系结构级端到端模型精度/吞吐（不能只看单宏 Macro 峰值算力） |
 
-*中文参考*：《微电子学与计算机》《半导体学报》《电子学报》《集成电路应用》等（中文文献需结合 `literature_resolve` 的 `doiRA` 分诊，不因 Crossref 缺失判不存在）。
+*中文参考*：《微电子学与计算机》《半导体学报》《电子学报》《集成电路应用》等（中文文献需结合 `dashbear-literature resolve` 的 `doiRA` 分诊，不因 Crossref 缺失判不存在）。
 
 ---
 

@@ -104,6 +104,7 @@ export interface PluginOverviewRegistration {
 }
 
 export interface PluginManifest {
+  expert?: { name: string; description: string; icon: string; instructions: string };
   cli?: {executable:string;catalog:string};
   /** 稳定技术 ID（如 "literature"） */
   id: string;
@@ -188,6 +189,8 @@ export interface PluginRuntimeDependencyStatus {
 }
 
 export interface DashBearPlugin {
+  registerExpertTools?(server: McpServer, scope: { readonly workspaceRoot: string; readonly topicRoot?: string; readonly residentRoot?: string; readonly taskId?: string }): void;
+  getExpertGuidanceSnapshot?(): Promise<PluginGuidanceSnapshot>;
   readonly manifest: PluginManifest;
   registerMcpTools(
     server: McpServer,

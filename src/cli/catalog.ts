@@ -1,13 +1,44 @@
 import { z } from "zod";
 import type { literatureOperations } from "../mcp/literature-tools.js";
 
+import { options } from "../library/ingest.js";
+import { groupEdit } from "../library/groups.js";
+import { itemSchema } from "../library/import.js";
+import { annotation, decision } from "../library/catalog.js";
+import { triageValues } from "../core/attention.js";
+
+// 文件允许逐项覆盖默认值。合并后的每行必须通过库层的 decision 校验。
+export const triageFile = z.array(z.union([
+  decision.shape.key, decision.partial({ depth: true }),
+])).min(1);
+const triageFlags: Record<string, string> = {
+  key: "已建档的论文目录键，可重复传不同 --key，也可给一个位置 KEY；与 --from 互斥",
+  depth: "直接指定键或任一文件项缺 depth 时必填。core 核心精读、skim 背景速览、excluded 偏题排除",
+  from: "非空 JSON 数组文件或 - 读标准输入；元素为目录键或 {key, depth?, note?, run?}，逐项字段优先",
+  note: "可选定位或理由，skim 和 excluded 应在此或 summary 留一句话",
+  run: "可选 Run ID，写入 decidedInRun",
+};
+export function triageContract(expert = false) {
+  const scoped = decision.omit({ run: true });
+  return {
+    input: z.toJSONSchema(z.array(expert ? scoped : decision).min(1), { io: "input" }),
+    from: z.toJSONSchema(expert ? z.array(z.union([decision.shape.key, scoped.partial({ depth: true })])).min(1) : triageFile, { io: "input" }),
+    rules: {
+      direct: { required: ["key", "depth"], positional: "key", excludes: ["from"] },
+      file: { required: ["from"], excludes: ["key"], defaults: expert ? ["depth", "note"] : ["depth", "note", "run"] },
+      uniqueBy: "key", mutuallyExclusive: [["root", "library"]],
+      effect: expert ? "每项需要 key、depth。重新分诊后替换 reading。" : "每项合并后必有 key、depth。重分诊整体替换 reading，自动记录 decidedAt，未提供的旧 note 和 Run 不保留。",
+    },
+  };
+}
+
 const scopes = "root library";
 const metadata =
   "doi title year pmid arxivId url summary category surveyRound discoveredVia discoveredFrom discoveredInRun";
-const ingest = scopes + " group round folder dryRun input " + metadata;
+const ingest = scopes + " group round folder createGroup dryRun input " + metadata;
 const list =
   scopes +
-  " noChildren match group query doi round limit offset pendingDownloads";
+  " noChildren match group query doi round limit offset pendingDownloads triage corePending qaPending locatorMissing";
 const group = scopes + " ";
 const definitions: Record<string, [string, string, string, string]> = {
   "guide bootstrap": [
@@ -29,8 +60,8 @@ const definitions: Record<string, [string, string, string, string]> = {
     "",
   ],
   "guide academic_search": ["阅读调研经验", "按领域读取调研经验", "", ""],
-  doctor: ["检查命令环境", "显示版本、工作区和引导可用性", "", ""],
-  schema: ["查看参数结构", "查看操作的 JSON 输入结构", "", "search"],
+  doctor: ["检查命令环境", "核查引导与本机命令，比较配套及 PATH 程序的路径、摘要、版本和实际命令", "", ""],
+  schema: ["查看参数结构", "查看操作的 JSON 输入结构，分诊用 schema library triage", "", "search"],
   search: [
     "检索文献",
     "从指定来源检索论文",
@@ -105,7 +136,7 @@ const definitions: Record<string, [string, string, string, string]> = {
   ],
   "library list": [
     "浏览论文库",
-    "查看下载进度，按分组或待下载状态分页",
+    "查看下载进度，按分组、分诊或材料缺口分页",
     list,
     "--root . --pending-downloads",
   ],
@@ -120,6 +151,20 @@ const definitions: Record<string, [string, string, string, string]> = {
     "按 key 读取记录与实际位置",
     scopes + " key",
     "doi-10.1038-nature14539 --root .",
+  ],
+  "library attach": [
+    "绑定已核验正文", "按已有书目验证本地 PDF，并排他写入托管正文",
+    scopes + " key from", "paper-key --root . --from paper.pdf",
+  ],
+  "library annotate": [
+    "标注文献", "只修改简介、类别或关键词",
+    scopes + " key summary category keywords", "paper-key --root . --keywords 系统,网络",
+  ],
+  "library triage": [
+    "记录阅读分诊",
+    "至少一个已建档目录键，每项必须有 depth。直接指定 KEY 或 --key 配 --depth，或用 --from，批内禁止重复键。重分诊替换整个 reading（含旧 note 和 Run），分组不改变分诊。",
+    scopes + " key depth note run from",
+    "paper-key --root . --depth skim --note 背景综述",
   ],
   "library prepare": [
     "准备精读",
@@ -179,8 +224,8 @@ const definitions: Record<string, [string, string, string, string]> = {
   ],
   "group add": [
     "加入分组",
-    "将一篇或多篇加入普通组",
-    group + "key",
+    "按 key、文件、未归组、轮次或关键词批量加入普通组",
+    group + "key from ungrouped round query",
     "图学习 --root . --key paper-key",
   ],
   "group relocate": [
@@ -205,7 +250,10 @@ const descriptions: Record<string, string> = {
   from: "来源文件或目录",
   group: "分组名称或 ID，可重复",
   key: "论文目录键",
-  folder: "可选的多层目录，如 系统/内存",
+  folder: "--group 的目录路径别名，优先作为首组",
+  createGroup: "显式允许创建缺少的普通组及父目录",
+  ungrouped: "仅选尚未归入普通组的论文",
+  keywords: "逗号分隔的关键词，可重复传入",
   rule: "智能条件 JSON 文件",
   auto: "自动归组条件 JSON 文件",
   alias: "匹配别名，可重复",
@@ -213,6 +261,13 @@ const descriptions: Record<string, string> = {
   round: "调研轮次",
   dryRun: "只预览，不下载或写入论文",
   metadataOnly: "仅保存书目",
+  depth: "本次决定 core、skim 或 excluded",
+  note: "一句话说明定位或理由",
+  run: "作出决定的 Run ID",
+  triage: "untriaged、core、skim 或 excluded",
+  corePending: "仅核心且缺 AI 精读报告",
+  qaPending: "仅正文身份待复核",
+  locatorMissing: "仅速览或排除且缺一句话定位",
   pendingDownloads:
     "只列出待下载论文（无本地 PDF 且未登记外部引用），含来源、目标路径与上次检查信息",
   mode: "reference 或 copy",
@@ -250,21 +305,11 @@ const required: Record<string, string[]> = {
   export: ["input", "format"],
   download: ["url", "output"],
   verify: ["file", "expect"],
-  "group add": ["key"],
+  "library attach": ["from"],
   "group remove": ["key"],
   "group relocate": ["key"],
   "library locate": ["from"],
 };
-export const booleanFlags = new Set(
-  "help version json dryRun metadataOnly pendingDownloads hash noChildren useSystemProxy includeRaw cleanupProfile ephemeralProfile quarantineOnMismatch computeHashes noAuto compact includeReferences preferJournalForCcr".split(
-    " ",
-  ),
-);
-export const numberFlags = new Set(
-  "limit offset year round surveyRound timeoutMs timeoutSeconds maxCandidates maxRetries limitPerSeed".split(
-    " ",
-  ),
-);
 export const operation = (c: string) =>
   (({ guide: "get_guidance", verify: "verify_pdf" }) as Record<string, string>)[
     c
@@ -282,43 +327,159 @@ export function allowed(command: string) {
     throw new Error("未知命令 " + command + "，请查看 --help");
   return (definitions[command]![2] + " json out").trim().split(" ");
 }
-export function catalogFor(ops: ReturnType<typeof literatureOperations>) {
+type Operations = ReturnType<typeof literatureOperations>;
+const textArg = z.string().min(1);
+const globalArgs = { json: z.boolean(), out: textArg, help: z.boolean(), version: z.boolean() };
+
+// CLI 路径参数在读取 JSON 前先验路径。其余字段优先取实际操作的输入约束。
+export function flagSchema(ops: Operations, command: string) {
+  const base = command.split(" ")[0]!;
+  const op = ops.get(operation(base));
+  const props = op ? (op.schema as z.ZodObject).shape : {};
+  const local: z.ZodRawShape = {
+    ...globalArgs, root: textArg, library: textArg, input: textArg, from: textArg,
+    expect: textArg, rule: textArg, auto: textArg, noAuto: z.boolean(),
+    noChildren: z.boolean(), match: z.enum(["any", "all"]), hash: z.boolean(),
+    pendingDownloads: z.boolean(), corePending: z.boolean(), qaPending: z.boolean(),
+    locatorMissing: z.boolean(), triage: z.enum(triageValues),
+    limit: z.number().int().nonnegative(), offset: z.number().int().nonnegative(),
+    query: textArg, group: options.shape.groups, key: z.array(textArg),
+    ...itemSchema.shape, ...options.shape,
+    year: itemSchema.shape.year.unwrap().unwrap(),
+    surveyRound: itemSchema.shape.surveyRound.unwrap().unwrap(),
+    ...(base === "group" && { ...groupEdit.shape, alias: groupEdit.shape.aliases, auto: textArg }),
+    ...(command === "library annotate" && annotation.shape),
+    ...(command === "library triage" && { ...decision.shape, key: z.array(decision.shape.key) }),
+  };
+  const shape: Record<string, z.ZodType> = {};
+  for (const key of allowed(command)) {
+    const field = key === "file" ? "pdfPath" : key === "output" ? "outputPath" : key;
+    const schema = key === "expect" ? textArg : props[field] ?? local[key];
+    if (!schema) throw new Error(command + " 缺少选项定义 " + key);
+    shape[key] = schema as z.ZodType;
+  }
+  return z.object(shape);
+}
+function properties(schema: z.ZodObject) {
+  return z.toJSONSchema(schema, { io: "input" }).properties as Record<string, z.core.JSONSchema.BaseSchema>;
+}
+const flagType = (type: unknown) => type === "number" || type === "integer" ? "number"
+  : type === "boolean" ? "boolean" : type === "array" ? "repeatable" : "string";
+const flagName = (key: string) => "--" + key.replace(/[A-Z]/g, c => "-" + c.toLowerCase());
+
+export function catalogFor(ops: ReturnType<typeof literatureOperations>, expert = false, direct = false) {
   const commands = Object.entries(definitions).map(
     ([command, [title, description, , example]]) => {
       const base = command.split(" ")[0]!;
-      const op = ops.get(operation(base));
-      const props = op ? (op.schema as z.ZodObject).shape : {};
-      const flags = allowed(command).map((key) => {
-        const field =
-          key === "file" ? "pdfPath" : key === "output" ? "outputPath" : key;
-        const type = booleanFlags.has(key)
-          ? "boolean"
-          : numberFlags.has(key)
-            ? "number"
-            : "string";
-        const name = "--" + key.replace(/[A-Z]/g, (c) => "-" + c.toLowerCase());
+      const usage = direct ? example.replace("--root .", "").trim()
+        : expert ? example.replace("--root .", "--root work")
+          .replace(/(--(?:from|input|file|expect)) (\S+)/g, "$1 input/$2")
+          .replace("--output ", "--output output/")
+        : example;
+      const schema = flagSchema(ops, command);
+      const props = properties(schema);
+      const flags = allowed(command).filter(key => !expert || direct || !["run", "discoveredInRun"].includes(key)).map((key) => {
+        const type = flagType(props[key]?.type);
+        const name = flagName(key);
         return {
           name,
           type,
           required: (required[command] ?? required[base] ?? []).includes(key),
-          description: descriptions[key] ?? props[field]?.description ?? key,
+          ...(command === "library triage" && ["key", "depth", "from"].includes(key)
+            ? { requiredWhen: key === "key" ? "无 --from 且无位置 KEY" : key === "from" ? "无直接目录键" : "任一项未提供 depth" } : {}),
+          description: expert && key === "root" ? (direct ? "本课题根目录，可省略" : "固定为 work/，可省略")
+            : expert && key === "mode" ? "仅支持 copy"
+            : expert && key === "library" ? (direct ? "本课题的 literature/，可省略" : "固定为 work/literature/，可省略")
+            : expert && !direct && command === "library triage" && key === "from" ? "输入目录键或带 key、depth、note 的数组"
+            : (command === "library triage" ? triageFlags[key] : undefined)
+            ?? descriptions[key] ?? schema.shape[key]?.description ?? key,
         };
       });
       return {
         command,
         title,
-        description,
+        description: expert && command === "import" ? "将材料复制到文献库" : expert && !direct && command === "library triage" ? "按论文键和阅读深度分诊，重新分诊会替换原决定。" : description,
         flags,
+        ...(command === "library triage" && { contract: triageContract(expert && !direct) }),
         examples: [
-          ["dashbear-literature", command, example, "--json"]
+          ["dashbear-literature", command, usage, "--json"]
             .filter(Boolean)
             .join(" "),
+          ...(!expert && command === "library triage" ? [
+            "dashbear-literature library triage --key A --key B --root . --depth core --run run-1 --json",
+            "dashbear-literature library triage --library ./literature --from decisions.json --json",
+          ] : []),
         ],
       };
     },
   );
-  return { schemaVersion: 1, commands };
+  return { schemaVersion: 1, commands: expert ? commands.filter(c => !["doctor", "library locate"].includes(c.command)) : commands };
 }
+/** 第一遍保留位置和等号右侧原文；第二遍按命令判定是否取下一个词。 */
+export function parseArgs(argv: string[], ops: Operations, catalog = catalogFor(ops)) {
+  const tokens = argv.map(arg => {
+    const match = /^--([^=]+)(?:=([\s\S]*))?$/.exec(arg);
+    return { arg, name: match?.[1], inline: match?.[2] };
+  });
+  // 前置选项可能在命令之前。只跨过有独立取值的选项，保留其原始位置供第二遍验证。
+  const head: string[] = [];
+  for (let i = 0; i < tokens.length && head.length < 2; i++) {
+    const { name, inline, arg } = tokens[i]!;
+    if (!name) { head.push(arg); continue; }
+    if (inline !== undefined || name.startsWith("no-")) continue;
+    const takesValue = catalog.commands.some(c => c.flags.some(f => f.name === arg && f.type !== "boolean"));
+    if (takesValue && !tokens[i + 1]?.name) i++;
+  }
+  const command = commandName(head);
+  const fields: Record<string, z.ZodType> = { ...globalArgs };
+  if (Object.hasOwn(definitions, command)) Object.assign(fields, flagSchema(ops, command).shape);
+  const props = properties(z.object(fields));
+  const words: string[] = [], flags: Record<string, string | number | boolean | string[]> = Object.create(null);
+  const camel = (s: string) => s.replace(/-([a-z])/g, (_, c: string) => c.toUpperCase());
+  for (let i = 0; i < tokens.length; i++) {
+    const { name, inline, arg } = tokens[i]!;
+    if (!name) { words.push(arg); continue; }
+    // noChildren、noAuto 是独立参数，优先于通用布尔取反。
+    const negate = name.startsWith("no-") && !Object.hasOwn(fields, camel(name));
+    const key = camel(negate ? name.slice(3) : name);
+    if (!Object.hasOwn(fields, key)) throw new Error("此操作不支持 --" + name);
+    const spec = props[key]!, type = flagType(spec.type);
+    if (negate && (type !== "boolean" || inline !== undefined)) throw new Error("无效布尔选项 --" + name);
+    if (key in flags && type !== "repeatable") throw new Error("重复参数 --" + name);
+    let value: unknown;
+    if (type === "boolean") {
+      value = inline === undefined ? !negate : inline === "true" ? true : inline === "false" ? false : inline;
+    } else {
+      const raw = inline ?? (tokens[i + 1]?.name ? undefined : tokens[++i]?.arg);
+      if (!raw?.trim()) throw new Error("缺少参数 --" + name);
+      value = type === "number" ? Number(raw)
+        : type === "repeatable" ? [...((flags[key] as string[]) ?? []), raw] : raw;
+    }
+    const parsed = fields[key]!.safeParse(value);
+    if (!parsed.success) {
+      const range = type === "number" ? " 范围 " + (spec.minimum ?? "-∞") + " 至 " + (spec.maximum ?? "+∞") : "";
+      throw new Error("--" + name + range + " " + parsed.error.issues[0]!.message);
+    }
+    flags[key] = parsed.data as typeof flags[string];
+  }
+  return { words, flags };
+}
+
+/** 只识别命令调用，忽略说明文字、全局开关和命令后的普通参数。 */
+export function checkGuidance(catalog: ReturnType<typeof catalogFor>, texts: string[]) {
+  const known = new Set(catalog.commands.map(c => c.command));
+  const mentioned = new Set<string>();
+  for (const text of texts) {
+    for (const m of text.matchAll(/\bdashbear-literature[ \t]+([a-z][\w-]*)(?:[ \t]+([a-z][\w-]*))?/g)) {
+      mentioned.add(commandName(m[2] ? [m[1]!, m[2]] : [m[1]!]));
+    }
+  }
+  const missing = [...mentioned].filter(c => !known.has(c));
+  return { checked: mentioned.size, missing, ...(missing.length && {
+    message: "当前 CLI 二进制落后于引导文档，需重建/更新 CLI",
+  }) };
+}
+
 export function helpFor(
   catalog: ReturnType<typeof catalogFor>,
   words: string[],
@@ -348,6 +509,7 @@ export function helpFor(
             (f) => "  " + f.name + (f.required ? " * " : "   ") + f.description,
           ),
           ...matches[0]!.examples,
+          ...(matches[0]!.contract ? ["结构见 dashbear-literature schema library triage。--root 与 --library 不能同时使用。"] : []),
         ]
       : []),
     "使用 子命令 --help 查看参数。--root 指向工作目录，--library 指向 literature。",

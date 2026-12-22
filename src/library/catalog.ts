@@ -1,3 +1,8 @@
+import { bindMaterial } from "./material.js";
+import { literatureCorpusCategoryValues } from "../domain/literature-corpus.js";
+import { z } from "zod";
+import { readingDepths } from "../core/attention.js";
+import type { LiteratureReading } from "../domain/literature-corpus.js";
 import fs from "node:fs/promises";
 import path from "node:path";
 import {
@@ -88,6 +93,27 @@ export async function mutateGroup(root: string, cmd: unknown) {
     const scan = await scanLibrary(root);
     const book = await loadGroups(root, scan);
     const input = groupEdit.parse(cmd);
+    // 选择和移动共享同一份锁内快照。显式 key 合并去重，附加筛选取交集。
+    if (input.action === "add") {
+      const explicit = new Set(input.keys);
+      const keys = new Set(scan.entries.map(p => p.key));
+      for (const key of explicit) if (!keys.has(key)) throw new Error("未知论文 " + key);
+      if (input.ungrouped || input.round || input.query) {
+        const loose = evaluate(book.groups, scan.entries).sets.get("ungrouped")!;
+        const q = input.query?.toLowerCase();
+        input.keys = scan.entries.filter(p =>
+          (!explicit.size || explicit.has(p.key)) &&
+          (!input.ungrouped || loose.has(p.key)) &&
+          (!input.round || p.provenance.surveyRound === input.round) &&
+          (!q || [p.key, p.name, p.summary, p.reading?.note, p.keyInfo.doi, ...p.keyInfo.authors,
+            ...p.keyInfo.keywords].join(" ").toLowerCase().includes(q))
+        ).map(p => p.key);
+        if (!input.keys.length) throw new Error("未匹配论文，分组未变更");
+      } else input.keys = [...explicit];
+      const selected = new Set(input.keys);
+      if (scan.issues.some(i => i.kind === "duplicate_key" && selected.has(i.key)))
+        throw new Error("选中论文存在重复 key");
+    }
     const group = editGroups(book.groups, scan.entries, input);
     if (group.kind === "manual")
       await applyGroupFolders(root, scan, book.groups, group, input, book.save);
@@ -96,7 +122,7 @@ export async function mutateGroup(root: string, cmd: unknown) {
     await syncSnapshot(root).catch((e) =>
       warnings.push("分组已保存，索引需刷新 " + String(e)),
     );
-    return { group, warnings };
+    return { group, warnings, ...(input.action === "add" ? { selected: input.keys } : {}) };
   });
 }
 export async function recordAt(root: string, entry: Scan["entries"][number]) {
@@ -110,18 +136,80 @@ export async function recordAt(root: string, entry: Scan["entries"][number]) {
     throw new Error("原记录损坏，未覆盖");
   return { target, raw, record };
 }
-export async function locate(root: string, key: string, file: string) {
-  const { rememberSource } = await import("./import.js");
-  const { digest } = await import("./storage.js");
-  const hash = digest(await fs.readFile(file));
+/** 所有定向写入都拒绝重复键、散放正文和缺失记录。 */
+async function existing(root: string, key: string) {
+  const scan = await scanLibrary(root);
+  const entry = scan.entries.find(p => p.key === key);
+  if (!entry || scan.issues.some(i => i.key === key && i.kind === "duplicate_key"))
+    throw new Error("论文不存在或 key 重复 " + key);
+  const before = await recordAt(root, entry);
+  if (before.raw === null) throw new Error("缺少 record.json");
+  return { entry, before };
+}
+
+async function bindExisting(root: string, key: string, file: string, mode: "locate" | "attach") {
   return locked(root, async () => {
-    const entry = (await scanLibrary(root)).entries.find((x) => x.key === key);
-    if (!entry?.reference || entry.materialHash !== hash)
-      throw new Error("引用不存在或原件摘要不匹配");
-    const { target, record, raw } = await recordAt(root, entry);
-    record.material = await rememberSource(file, hash);
-    await atomic(target, json(record), raw);
-    return { key, located: true };
+    const { entry, before } = await existing(root, key);
+    await bindMaterial({ root, entry, before, record: { ...before.record },
+      dir: path.dirname(before.target), file, mode });
+    return mode === "locate" ? { key, located: true, materialState: "reference" }
+      : { key, attached: true, materialState: "managed", next: "用 library list --triage untriaged 检查待分诊论文。" };
+  });
+}
+export const locate = (root: string, key: string, file: string) => bindExisting(root, key, file, "locate");
+export const attach = (root: string, key: string, file: string) => bindExisting(root, key, file, "attach");
+
+export const annotation = z.strictObject({
+  summary: z.string().trim().min(1).optional(),
+  category: z.enum(literatureCorpusCategoryValues).optional(),
+  keywords: z.array(z.string().trim().min(1)).min(1).optional(),
+});
+
+/** 标注只替换显式给出的三个白名单字段，保留原始证据与未知扩展字段。 */
+export async function annotate(root: string, key: string, input: unknown) {
+  const fields = annotation.parse(input);
+  if (!Object.keys(fields).length) throw new Error("至少提供一个标注字段");
+  return locked(root, async () => {
+    const { before } = await existing(root, key);
+    await atomic(before.target, json({ ...before.record, ...fields }), before.raw);
+    return { key, fields, next: "用 library sync 刷新索引快照。" };
+  });
+}
+
+export const decision = z.strictObject({
+  key: z.string().min(1),
+  depth: z.enum(readingDepths),
+  note: z.string().trim().min(1).optional(),
+  run: z.string().trim().min(1).optional(),
+});
+
+/** 整批先校验目标，再逐份比对原文并原子写入。只替换显式决定，不刷新总表。 */
+export async function triage(root: string, input: unknown) {
+  const rows = z.array(decision).min(1).parse(input);
+  if (new Set(rows.map(r => r.key)).size !== rows.length)
+    throw new Error("同一批次不能重复分诊同一 key");
+  return locked(root, async () => {
+    const scan = await scanLibrary(root);
+    const byKey = new Map(scan.entries.map(p => [p.key, p]));
+    const duplicates = new Set(scan.issues.filter(i => i.kind === "duplicate_key").map(i => i.key));
+    const decidedAt = new Date().toISOString();
+    const updates = [];
+    for (const { key, depth, note, run } of rows) {
+      const entry = byKey.get(key);
+      if (!entry || duplicates.has(key)) throw new Error("论文不存在或 key 重复 " + key);
+      const { record, raw, target } = await recordAt(root, entry);
+      if (raw === null) throw new Error("缺少 record.json，请先建档 " + key);
+      const reading: LiteratureReading = {
+        depth, decidedAt, ...(note ? { note } : {}), ...(run ? { decidedInRun: run } : {}),
+      };
+      updates.push({ key, reading, target, raw, content: json({ ...record, reading }) });
+    }
+    const results = [];
+    for (const { key, reading, target, raw, content } of updates) {
+      await atomic(target, content, raw);
+      results.push({ key, reading });
+    }
+    return { updated: results.length, results };
   });
 }
 

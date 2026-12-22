@@ -1,7 +1,12 @@
+import { deriveGap } from "../domain/literature-gap.js";
+import { buildAlternativeSources } from "./literature-download.js";
+import { resolveReference } from "../library/import.js";
+import { attention, readDecision } from "./attention.js";
 import { promises as fs } from "node:fs";
 import { createHash } from "node:crypto";
 import path from "node:path";
 import {
+  materialState,
   literatureCorpusCategoryOrder,
   literatureCorpusCategoryValues,
   type LiteratureCorpusCategory,
@@ -322,7 +327,9 @@ async function readPaperDirectory(
   const prov = (record.provenance && typeof record.provenance === "object" && !Array.isArray(record.provenance))
     ? (record.provenance as Record<string, unknown>)
     : undefined;
-  return {
+  const reading = readDecision(record.reading);
+  const entry: LiteratureCorpusEntry = {
+    ...(reading ? { reading } : {}),
     key,
     group,
     directory: relative,
@@ -369,4 +376,32 @@ async function readPaperDirectory(
       missing,
     },
   };
+  const reachable = entry.reference && !entry.files.pdf
+    ? await resolveReference(material).then(() => true, () => false) : false;
+  entry.materialState = materialState(entry.files.pdf, !!entry.reference, reachable);
+  entry.attention = attention(entry);
+  // 新的已核验正文优先于历史失败回执。未尝试下载的书目不虚构错误。
+  const manifest = evidence?.manifest as Record<string, unknown> | undefined;
+  entry.gap = entry.attention.downloadGap || entry.attention.qaPending ? deriveGap({
+    outcome: evidence?.outcome ?? record.outcome,
+    failureKind: manifest?.failureKind ?? evidence?.failureKind,
+    errorCategory: manifest?.errorCategory ?? evidence?.errorCategory ?? record.download_error_code,
+    paperIdentityStatus: entry.facts.identityStatus ?? manifest?.paperIdentityStatus ?? record.paper_identity_status,
+    downloadStatus: manifest?.downloadStatus ?? entry.facts.downloadStatus ?? record.download_status,
+    httpStatus: manifest?.httpStatus ?? evidence?.httpStatus ?? record.http_status,
+    retryAfter: manifest?.retryAfter ?? evidence?.retryAfter ?? record.retry_after,
+    publicationType: entry.keyInfo.publicationType ?? record.publication_type,
+  }) : null;
+  if (entry.gap) {
+    const saved = Array.isArray(manifest?.alternativeSources) ? manifest.alternativeSources.filter(
+      a => a && typeof a.url === "string" && /^https?:\/\//i.test(a.url) &&
+        typeof a.source === "string" && typeof a.note === "string",
+    ) : [];
+    entry.gap.alternatives = saved.length ? saved : buildAlternativeSources(entry.keyInfo.url ?? "", null, {
+      ...(entry.keyInfo.doi && { doi: entry.keyInfo.doi }),
+      ...(entry.keyInfo.arxivId && { arxivId: entry.keyInfo.arxivId }),
+      ...(entry.name && { title: entry.name }),
+    });
+  }
+  return entry;
 }

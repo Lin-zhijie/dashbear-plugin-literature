@@ -17,7 +17,7 @@
 | **信息论与通信信号处理（顶刊主导）** | **ISIT**（信息论旗舰）、**ICASSP**（信号处理旗舰） | **IEEE TIT**（信息论旗舰）、**IEEE TSP**（信号处理旗舰） | 容量界/可达性与逆定理、编译码理论（LDPC/Polar）、估计与检测理论证明 |
 | **光通信与物理层前沿** | **OFC**、**ECOC** | **JLT** (Journal of Lightwave Technology)、**JOCN**、Optica | 光纤非线性补偿、相干光传输、光互连与数据中心光交换 |
 
-*中文参考*：《通信学报》《电子学报》《电子与信息学报》《软件学报》（网络方向）；中文 DOI 核验按总包规则走 `literature_resolve` 的 `doiRA` 分诊。
+*中文参考*：《通信学报》《电子学报》《电子与信息学报》《软件学报》（网络方向）；中文 DOI 核验按总包规则走 `dashbear-literature resolve` 的 `doiRA` 分诊。
 
 ---
 

@@ -22,6 +22,7 @@ function readRegistrationManifest(): RegistrationManifest {
 function toPluginManifest(registration: RegistrationManifest): PluginManifest {
   const manifest: PluginManifest = {
     id: registration.id,
+    ...(registration.expert ? { expert: registration.expert } : {}),
     displayName: registration.displayName,
     standaloneName: registration.standaloneName,
     version: registration.version,

@@ -1,3 +1,5 @@
+import { fontDecoder } from "./pdf-cmap.js";
+import { httpCategory, type ErrorCategory } from "../domain/literature-gap.js";
 import { execFile } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { promises as fs } from "node:fs";
@@ -519,7 +521,7 @@ export interface DownloadRuntime {
 function classifyNetworkFailure(
   error: unknown,
   useSystemProxy: boolean,
-): { errorCategory: string; detailMessage: string; proxyHint: string | null } {
+): { errorCategory: ErrorCategory; detailMessage: string; proxyHint: string | null } {
   const errObj = error instanceof Error ? error : null;
   const causeObj = (errObj as (Error & { cause?: unknown }) | null)?.cause;
   const causeErr = causeObj instanceof Error ? causeObj : null;
@@ -537,7 +539,7 @@ function classifyNetworkFailure(
       ? `${rawMessage} (${causeCode})`
       : rawMessage;
 
-  let errorCategory = "network_error";
+  let errorCategory: ErrorCategory = "network_error";
   if (/ENOTFOUND|EAI_AGAIN|ERR_NAME_NOT_RESOLVED|getaddrinfo/i.test(combined)) {
     errorCategory = "dns_resolution_failed";
   } else if (/ETIMEDOUT|AbortError|TimeoutError|UND_ERR_CONNECT_TIMEOUT|ERR_CONNECTION_TIMED_OUT|timed?\s*out/i.test(combined)) {
@@ -559,7 +561,7 @@ function classifyErrorMessage(
   errorMessage: string | null,
   httpStatus: number | null,
   verificationBlocked: boolean,
-): string {
+): ErrorCategory {
   if (verificationBlocked) return "verification_required";
   const msg = errorMessage ?? "";
   if (/ERR_NAME_NOT_RESOLVED|ENOTFOUND|EAI_AGAIN|getaddrinfo/i.test(msg)) return "dns_resolution_failed";
@@ -568,8 +570,7 @@ function classifyErrorMessage(
   if (/ERR_CERT_|CERT_|TLS|SSL/i.test(msg)) return "tls_error";
   if (/already exists/i.test(msg)) return "output_exists";
   if (/not a complete PDF|failed %PDF-/i.test(msg)) return "invalid_pdf";
-  if (httpStatus !== null && httpStatus >= 500) return "http_5xx";
-  if (httpStatus !== null && httpStatus >= 400) return "http_4xx";
+  if (httpStatus !== null && httpStatus >= 400) return httpCategory(httpStatus);
   if (/No exposed PDF link/i.test(msg)) return "no_pdf_link";
   return "download_failed";
 }
@@ -629,28 +630,24 @@ export function buildAlternativeSources(
   return alternatives;
 }
 
-function normalizeCompact(text: string): string {
-  return normalizeTitle(text).replace(/\s+/g, "");
+function authorMatches(name: string, expected?: string) {
+  const surname = extractFirstAuthorSurname(expected);
+  return !!surname && (" " + normalizeTitle(name) + " ").includes(" " + normalizeTitle(surname) + " ");
 }
 
+// 会议版常附加项目缩写。比较完整题名，避免只靠一两个重合的通用词通过。
 function titlesRoughlyCompatible(expectedTitle: string, actualTitle: string): boolean {
-  const exp = normalizeTitle(expectedTitle);
-  const act = normalizeTitle(actualTitle);
-  if (!exp || !act) return true;
-  if (exp === act || exp.includes(act) || act.includes(exp)) return true;
-  const expCompact = exp.replace(/\s+/g, "");
-  const actCompact = act.replace(/\s+/g, "");
-  if (expCompact.length >= 12 && (actCompact.includes(expCompact) || expCompact.includes(actCompact))) {
-    return true;
-  }
-  const expWords = new Set(exp.split(" ").filter(w => w.length >= 3));
-  const actWords = new Set(act.split(" ").filter(w => w.length >= 3));
-  if (expWords.size === 0 || actWords.size === 0) return true;
-  let overlap = 0;
-  for (const w of expWords) {
-    if (actWords.has(w)) overlap += 1;
-  }
-  return overlap / Math.min(expWords.size, actWords.size) >= 0.4;
+  const normalize = (s: string) => normalizeTitle(s.replace(/^[A-Z][A-Z\d-]{1,12}\s*[:：]\s*/, ""));
+  const exp = normalize(expectedTitle), act = normalize(actualTitle);
+  if (!exp || !act) return false;
+  const a = exp.replace(/\s/g, ""), b = act.replace(/\s/g, "");
+  if (a === b) return true;
+  if (Math.min(a.length, b.length) >= 12 && Math.min(a.length,b.length) / Math.max(a.length,b.length) >= .75 &&
+      (a.includes(b) || b.includes(a))) return true;
+  const words = (s: string) => new Set(s.split(" ").filter(w => w.length >= 3));
+  const left = words(exp), right = words(act);
+  const overlap = [...left].filter(w => right.has(w)).length;
+  return overlap >= 3 && overlap / Math.max(left.size, right.size) >= .8;
 }
 
 export function checkLandingPageIdentity(
@@ -687,11 +684,7 @@ export function checkLandingPageIdentity(
   }
 
   if (expect.title && citationTitle && !titlesRoughlyCompatible(expect.title, citationTitle)) {
-    const expectedSurname = extractFirstAuthorSurname(expect.firstAuthor);
-    const authorMatches = expectedSurname
-      ? citationAuthors.some(a => a.toLocaleLowerCase("en-US").includes(expectedSurname))
-      : false;
-    if (!authorMatches) {
+    if (expect.firstAuthor && citationAuthors[0] && !authorMatches(citationAuthors[0], expect.firstAuthor)) {
       return {
         mismatch: true,
         reason: `Landing page title ("${citationTitle}") contradicts expected title ("${expect.title}").`,
@@ -700,22 +693,6 @@ export function checkLandingPageIdentity(
   }
 
   return { mismatch: false, reason: null };
-}
-
-async function quarantineMismatchedPdf(pdfPath: string): Promise<string> {
-  const dir = path.dirname(pdfPath);
-  const base = path.basename(pdfPath);
-  const qaDir = path.join(dir, "qa-failed");
-  await fs.mkdir(qaDir, { recursive: true });
-  let dest = path.join(qaDir, base);
-  const exists = await fs.access(dest).then(() => true).catch(() => false);
-  if (exists) {
-    const ext = path.extname(base);
-    const stem = path.basename(base, ext);
-    dest = path.join(qaDir, `${stem}-${Date.now()}${ext}`);
-  }
-  await fs.rename(pdfPath, dest);
-  return dest;
 }
 
 async function runHttpDownload(
@@ -736,7 +713,8 @@ async function runHttpDownload(
   let lastFinalUrl: string | null = validatedUrl;
   let lastContentType: string | null = null;
   let lastError = "No exposed PDF link was found.";
-  let lastErrorCategory: string | null = null;
+  let lastErrorCategory: ErrorCategory | null = null;
+  let retryAfter: string | null = null;
   let verificationBlocked = false;
   const cookieJar = new Map<string, string>();
 
@@ -837,6 +815,7 @@ async function runHttpDownload(
       }
 
       lastHttpStatus = response.status;
+      retryAfter = response.headers.get("retry-after");
       lastFinalUrl = currentUrl;
       lastContentType = response.headers.get("content-type");
 
@@ -877,12 +856,13 @@ async function runHttpDownload(
         lastError = isWaf202
           ? `Website WAF challenge (HTTP 202) required at ${host}; no PDF saved.`
           : `Website verification still required at ${host}; no PDF saved.`;
-        continue;
+        break;
       }
 
       if (response.status >= 400) {
         lastError = `HTTP ${response.status}; access or verification may be required.`;
-        lastErrorCategory = response.status >= 500 ? "http_5xx" : "http_4xx";
+        lastErrorCategory = httpCategory(response.status);
+        if ([401, 402, 403, 429].includes(response.status)) break;
         continue;
       }
 
@@ -905,7 +885,7 @@ async function runHttpDownload(
             bytes: null,
             sha256: null,
             pdfVerificationStatus: "invalid_or_missing",
-            paperIdentityStatus: "mismatch",
+            paperIdentityStatus: "contradicted",
             engine: "http",
             candidatesTried,
             failureKind: "DownloadError",
@@ -979,6 +959,7 @@ async function runHttpDownload(
       candidatesTried,
       failureKind: verificationBlocked ? "VerificationRequired" : "DownloadError",
       errorCategory: finalErrorCategory,
+      retryAfter,
       errorMessage: verificationBlocked
         ? lastError
         : `PDF not downloaded (${finalErrorCategory}): ${lastError}`,
@@ -1017,8 +998,8 @@ export async function downloadLiteraturePdf(
     };
   }
 
-  const resolvedOutput = path.resolve(command.outputPath);
-  const exists = await fs.access(resolvedOutput).then(() => true).catch(() => false);
+  const destination = path.resolve(command.outputPath);
+  const exists = await fs.access(destination).then(() => true).catch(() => false);
   if (exists) {
     return {
       path: null,
@@ -1035,7 +1016,8 @@ export async function downloadLiteraturePdf(
         engine: command.engine === "http" ? "http" : "browser",
         candidatesTried: [],
         failureKind: "DownloadError",
-        errorMessage: `Output already exists: ${resolvedOutput}`,
+        errorCategory: "output_exists",
+        errorMessage: `Output already exists: ${destination}`,
         warnings: [],
       },
     };
@@ -1057,6 +1039,10 @@ export async function downloadLiteraturePdf(
     }
   }
 
+  // 有身份约束的下载只先写同卷临时目录，核验通过后排他发布。
+  const hasExpect = command.expect !== undefined;
+  let stage: string | undefined;
+  let resolvedOutput = destination;
   const runSingleAttempt = async (targetUrl: string): Promise<DownloadLiteratureResult> => {
     if (engine === "http") {
       return runHttpDownload(targetUrl, resolvedOutput, fetchFn, maxCandidates, timeoutSeconds, useSystemProxy, command.expect);
@@ -1220,38 +1206,35 @@ export async function downloadLiteraturePdf(
   };
 
   const finalizeResult = async (result: DownloadLiteratureResult): Promise<DownloadLiteratureResult> => {
-    const hasExpect = Boolean(
-      command.expect
-      && (command.expect.doi || command.expect.arxivId || command.expect.title || command.expect.firstAuthor),
-    );
     if (result.manifest.downloadStatus === "downloaded" && result.path && hasExpect && command.expect) {
       const identityCheck = await verifyPdfIdentity({
-        pdfPath: result.path,
+        pdfPath: resolvedOutput,
         expect: command.expect,
       });
       result.identityCheck = identityCheck;
       result.manifest.paperIdentityStatus = identityCheck.outcome;
-      if (identityCheck.outcome === "mismatch") {
-        if (command.quarantineOnMismatch) {
-          const quarantinedPath = await quarantineMismatchedPdf(result.path);
-          result.quarantinedPath = quarantinedPath;
-          result.path = null;
-          result.manifest.downloadStatus = "failed";
-          result.manifest.failureKind = "DownloadError";
-          result.manifest.errorCategory = "identity_mismatch";
-          result.manifest.errorMessage = `Downloaded PDF failed identity verification (${identityCheck.note}) and was quarantined to ${quarantinedPath}.`;
-          result.manifest.warnings.push(`Quarantined mismatched PDF to ${quarantinedPath}.`);
-        } else {
-          result.manifest.warnings.push(
-            `Post-download identity check reported mismatch: ${identityCheck.note} Inspect the PDF or pass quarantineOnMismatch=true to isolate mismatched files.`,
-          );
-        }
-      } else if (identityCheck.outcome === "unreadable") {
-        result.manifest.warnings.push(`Post-download identity check returned unreadable: ${identityCheck.note}`);
+      const decision = decidePublication(identityCheck);
+      if (decision === "publish") {
+        // 核验过程中若有人先写入目标，排他链接会失败，绝不替换已有正文。
+        await fs.link(resolvedOutput, destination);
+        result.path = destination;
+        identityCheck.pdfPath = destination;
+        return result;
       }
-      return result;
+      result.path = null;
+      result.manifest.downloadStatus = "failed";
+      result.manifest.failureKind = "DownloadError";
+      if (decision === "review") {
+        const candidate = destination + "." + randomUUID() + ".review";
+        await fs.link(resolvedOutput, candidate);
+        result.quarantinedPath = identityCheck.pdfPath = candidate;
+        result.manifest.errorCategory = "identity_unconfirmed";
+        result.manifest.errorMessage = "候选 PDF 待复核，未发布正文。 " + identityCheck.note;
+      } else {
+        result.manifest.errorCategory = "identity_mismatch";
+        result.manifest.errorMessage = "正文未通过身份核验，未保存文件。 " + identityCheck.note;
+      }
     }
-
     if (result.manifest.downloadStatus !== "downloaded") {
       const alternatives = buildAlternativeSources(validatedUrl, result.manifest.finalUrl, command.expect);
       if (alternatives.length > 0) {
@@ -1262,6 +1245,11 @@ export async function downloadLiteraturePdf(
   };
 
   try {
+    if (hasExpect) {
+      await fs.mkdir(path.dirname(destination), { recursive: true });
+      stage = await fs.mkdtemp(path.join(path.dirname(destination), ".verify-"));
+      resolvedOutput = path.join(stage, "paper.pdf");
+    }
     const primary = await runSingleAttempt(validatedUrl);
     if (primary.manifest.downloadStatus === "downloaded") {
       return await finalizeResult(primary);
@@ -1285,6 +1273,7 @@ export async function downloadLiteraturePdf(
 
     return await finalizeResult(primary);
   } finally {
+    if (stage) await fs.rm(stage, { recursive: true, force: true });
     if (closeProxy) {
       await closeProxy();
     }
@@ -1523,30 +1512,24 @@ function decodePdfHexString(hex: string): string {
   return cleanPdfDecodedText(decodePdfHexStringRaw(hex));
 }
 
-function extractTextFromPdfContentStream(streamText: string): string {
+function extractTextFromPdfContentStream(streamText: string, decode: (font: string, hex: string) => string | null): string {
   const chunks: string[] = [];
-  // Match Tj: (text) Tj or <hex> Tj
-  for (const match of streamText.matchAll(/\(((?:\\.|[^\\()])*)\)\s*Tj|<([0-9a-fA-F\s]+)>\s*Tj/g)) {
-    if (match[1] !== undefined) chunks.push(decodePdfLiteralStringRaw(match[1]));
-    else if (match[2] !== undefined) chunks.push(decodePdfHexStringRaw(match[2]));
-  }
-  // Match TJ arrays: [(a) -250 (b)] TJ — insert space on negative kerning gaps (<= -120)
-  for (const arrayMatch of streamText.matchAll(/\[([\s\S]*?)\]\s*TJ/g)) {
-    const inner = arrayMatch[1]!;
-    const parts: string[] = [];
-    for (const token of inner.matchAll(/\(((?:\\.|[^\\()])*)\)|<([0-9a-fA-F\s]+)>|(-?\d+(?:\.\d+)?)/g)) {
-      if (token[1] !== undefined) {
-        parts.push(decodePdfLiteralStringRaw(token[1]));
-      } else if (token[2] !== undefined) {
-        parts.push(decodePdfHexStringRaw(token[2]));
-      } else if (token[3] !== undefined && parts.length > 0) {
-        const adjust = Number(token[3]);
-        if (Number.isFinite(adjust) && adjust <= -120 && !parts[parts.length - 1]!.endsWith(" ")) {
-          parts.push(" ");
-        }
+  let font = "";
+  // 保持 Tj、TJ 与 Tf 的原始顺序，否则字体变化和作者所在行都会错位。
+  for (const token of streamText.matchAll(/\/([^\s/]+)\s+[-.\d]+\s+Tf|\(((?:\\.|[^\\()])*)\)\s*Tj|<([\da-fA-F\s]+)>\s*Tj|\[([^\]]*)\]\s*TJ/g)) {
+    if (token[1]) { font = token[1]; continue; }
+    const hex = (s: string) => decode(font, s) ?? decodePdfHexStringRaw(s);
+    if (token[2] !== undefined) chunks.push(decodePdfLiteralStringRaw(token[2]));
+    else if (token[3]) chunks.push(hex(token[3]));
+    else if (token[4]) {
+      let line = "";
+      for (const m of token[4].matchAll(/\(((?:\\.|[^\\()])*)\)|<([\da-fA-F\s]+)>|(-?\d+(?:\.\d+)?)/g)) {
+        if (m[1] !== undefined) line += decodePdfLiteralStringRaw(m[1]);
+        else if (m[2]) line += hex(m[2]);
+        else if (Number(m[3]) <= -120) line += " ";
       }
+      chunks.push(line);
     }
-    if (parts.length > 0) chunks.push(parts.join(""));
   }
   return cleanPdfDecodedText(chunks.join("\n")).replace(/[ \t]+/g, " ").trim();
 }
@@ -1559,7 +1542,8 @@ function isPlausiblePdfTitle(value: string | null): value is string {
   if (!value) return false;
   const trimmed = cleanPdfDecodedText(value).replace(/\s+/g, " ").trim();
   if (trimmed.length < 4) return false;
-  if (/^[\d\W_]+$/.test(trimmed)) return false;
+  if (!/\p{L}/u.test(trimmed)) return false;
+  if (/(?:^|[-_.\s])(?:cmyk|tagline|logo|illustration|template|sponsors?|sponsored|banner|artwork)(?:$|[-_.\s])/i.test(trimmed)) return false;
   if (BOGUS_PDF_TITLE_RE.test(trimmed)) return false;
   if (TEMPLATE_PDF_TITLE_RE.test(trimmed)) return false;
   if (RUNNING_HEADER_LINE_RE.test(trimmed)) return false;
@@ -1570,7 +1554,7 @@ function isPlausiblePdfTitle(value: string | null): value is string {
 function isNoiseFrontPageLine(line: string): boolean {
   const trimmed = line.replace(/\s+/g, " ").trim();
   if (!trimmed || trimmed.length < 3) return true;
-  if (/^[\d\W_]+$/.test(trimmed)) return true;
+  if (!/\p{L}/u.test(trimmed)) return true;
   if (TEMPLATE_PDF_TITLE_RE.test(trimmed)) return true;
   if (RUNNING_HEADER_LINE_RE.test(trimmed)) return true;
   if (/@[a-z0-9.-]+\.[a-z]{2,}/i.test(trimmed)) return true;
@@ -1579,39 +1563,30 @@ function isNoiseFrontPageLine(line: string): boolean {
   return false;
 }
 
-function extractPlausibleFrontPageTitle(pageText: string): string | null {
-  const lines = pageText
-    .split(/\r?\n/)
-    .map(l => l.replace(/\s+/g, " ").trim())
-    .filter(Boolean);
-  if (lines.length === 0) return null;
+function authorNames(raw?: string) {
+  const line = raw?.replace(/[¹²³⁴⁵⁶⁷⁸⁹\d*†‡]+/gu, "").trim();
+  if (!line || isNoiseFrontPageLine(line) || /@|\b(?:University|Institute|Department|School|College|Laboratory|Research|Center|Abstract|Systems?|Introduction)\b/i.test(line)) return [];
+  if (/^\p{Lu}[\p{L}'-]+,\s*\p{Lu}[\p{L}.'-]+$/u.test(line)) return [line];
+  const names = line.split(/\s*(?:,|;|\band\b|&)\s*/).filter(Boolean);
+  return names.length && names.every(n => /^(?:\p{Lu}[\p{L}.'’\-]*\s+){1,4}\p{Lu}[\p{L}.'’\-]+$/u.test(n)) ? names : [];
+}
 
-  const topLimit = Math.min(lines.length, 30);
-  const collected: string[] = [];
-  for (let i = 0; i < topLimit; i += 1) {
-    const line = lines[i]!;
-    if (/^(?:abstract|i\.\s*introduction|1\.?\s*introduction|index terms|keywords)\b/i.test(line)) {
-      if (collected.length > 0) break;
-      continue;
+/** 只在标题后、摘要前提取形似人名的行。机构、邮箱、正文和参考文献都不能贡献作者命中。 */
+function frontMatter(lines: string[], expected?: string) {
+  const candidates = [];
+  for (let i = 0; i < lines.length; i++) {
+    for (let end = i; end < Math.min(i + 3, lines.length); end++) {
+      const line = lines[end]!;
+      if (isNoiseFrontPageLine(line) || !isPlausiblePdfTitle(line) || line.length > 200) break;
+      const title = lines.slice(i, end + 1).join(" ");
+      const authors = authorNames(lines[end + 1]);
+      const match = !!expected && titlesRoughlyCompatible(expected, title);
+      const score = (match ? 100 : 0) + (normalizeTitle(title) === normalizeTitle(expected) ? 30 : 0)
+        + (authors.length ? 12 : 0) - i * 2 - (end - i);
+      candidates.push({ title, authors, match, score, i });
     }
-    if (isNoiseFrontPageLine(line)) {
-      if (collected.length > 0) break;
-      continue;
-    }
-    // 跳过极短碎片或明显句子正文（超过 160 字符或以小写开头的续行除非已开始收集标题）
-    if (collected.length === 0 && (/^[a-z]/.test(line) || line.length > 160)) {
-      continue;
-    }
-    // 遇到明显作者行（含多个逗号 + 机构/邮编等）时停止收集
-    if (collected.length > 0 && (/@/.test(line) || /\b(?:University|Institute|Department|School|Laboratory|Corp\.|Inc\.)\b/.test(line))) {
-      break;
-    }
-    collected.push(line);
-    if (collected.join(" ").length >= 90 || collected.length >= 3) break;
   }
-
-  const candidate = collected.join(" ").replace(/\s+/g, " ").trim();
-  return isPlausiblePdfTitle(candidate) ? candidate : null;
+  return candidates.sort((a,b) => b.score - a.score)[0];
 }
 
 function stripReferencesSection(text: string): string {
@@ -1704,40 +1679,6 @@ function findPdfInfoDict(buffer: Buffer, latin1: string): string | null {
   return findObjectInObjStm(buffer, Number(lastInfoRef.objNum));
 }
 
-function findFirstPageContentObjNums(latin1: string): number[] {
-  const readObjBody = (objNum: string): string | null => {
-    const re = new RegExp(`(?:^|[\\r\\n]|endobj\\s*)${objNum}\\s+0\\s+obj\\b([\\s\\S]{0,4096}?)endobj`);
-    return re.exec(latin1)?.[1] ?? null;
-  };
-  let rootObjNum: string | null = null;
-  for (const m of latin1.matchAll(/\/Root\s+(\d+)\s+0\s+R\b/g)) {
-    rootObjNum = m[1]!;
-  }
-  if (!rootObjNum) return [];
-  const catalog = readObjBody(rootObjNum);
-  const pagesMatch = catalog ? /\/Pages\s+(\d+)\s+0\s+R\b/.exec(catalog) : null;
-  if (!pagesMatch?.[1]) return [];
-
-  let currentNum = pagesMatch[1];
-  for (let depth = 0; depth < 8; depth += 1) {
-    const body = readObjBody(currentNum);
-    if (!body) return [];
-    const kidsMatch = /\/Kids\s*\[\s*(\d+)\s+0\s+R\b/.exec(body);
-    if (kidsMatch?.[1]) {
-      currentNum = kidsMatch[1];
-      continue;
-    }
-    const singleContents = /\/Contents\s+(\d+)\s+0\s+R\b/.exec(body);
-    if (singleContents?.[1]) return [Number(singleContents[1])];
-    const arrayContents = /\/Contents\s*\[([^\]]+)\]/s.exec(body);
-    if (arrayContents?.[1]) {
-      return [...arrayContents[1].matchAll(/(\d+)\s+0\s+R\b/g)].map(m => Number(m[1]!));
-    }
-    return [];
-  }
-  return [];
-}
-
 function scoreFrontPageLikelihood(text: string): number {
   const head = text.slice(0, 1500);
   let score = 0;
@@ -1751,73 +1692,50 @@ function scoreFrontPageLikelihood(text: string): number {
   return score;
 }
 
-export function extractPdfTextAndMetadata(buffer: Buffer): {
-  infoTitle: string | null;
-  infoAuthor: string | null;
-  xmpDoi: string | null;
-  metaDois: string[];
-  pages: string[];
-  stampArxivIds: Array<{ normalized: string; base: string; page: number; snippet: string }>;
-} {
+function arxivDoi(doi: string | null) {
+  return parseArxivId(doi?.match(/^10\.48550\/arxiv\.(.+)$/i)?.[1]);
+}
+
+export function extractPdfTextAndMetadata(buffer: Buffer) {
   const latin1 = buffer.toString("latin1");
-  const infoDict = findPdfInfoDict(buffer, latin1);
+  const info = findPdfInfoDict(buffer, latin1) ?? /\/Info\s*(<<[\s\S]*?>>)/.exec(latin1)?.[1] ?? "";
+  const fonts = fontDecoder(latin1, applyStreamFilters);
+  const evidence: VerifyPdfEvidence[] = [];
   const metaDois = new Set<string>();
-
-  const recordDoiFromText = (text: string | null | undefined): void => {
-    if (!text) return;
-    for (const m of text.matchAll(/\b(10\.\d{4,9}\/[^\s"'<>)\]&]+)/gi)) {
-      const normalized = normalizeDoi(m[1]!.replace(/[.,;:]+$/, ""));
-      if (normalized) metaDois.add(normalized);
+  const stampArxivIds: Array<{ normalized: string; base: string; page: number; snippet: string }> = [];
+  function addArxiv(id: unknown, source: string, page = 0) {
+    const parsed = parseArxivId(id);
+    if (!parsed) return;
+    stampArxivIds.push({ ...parsed, page, snippet: parsed.normalized });
+    evidence.push({ page, field: "arxivId", snippet: parsed.normalized, source, strength: "strong" });
+  }
+  function addDoi(text: string | null, source: string) {
+    const doi = normalizeDoi(text);
+    if (!doi) return;
+    metaDois.add(doi);
+    evidence.push({ page: 0, field: "doi", snippet: doi, source, strength: "strong" });
+    addArxiv(arxivDoi(doi)?.normalized, source + ":arxiv-doi");
+  }
+  for (const field of ["doi", "DOI", "Doi"]) addDoi(extractPdfDictField(info, field), "info");
+  for (const field of ["arXivID", "arxiv_id", "arXivId"]) addArxiv(extractPdfDictField(info, field), "info");
+  const title = extractPdfDictField(info, "Title");
+  const infoTitle = isPlausiblePdfTitle(title) ? title : null;
+  const infoAuthor = extractPdfDictField(info, "Author");
+  if (infoTitle) evidence.push({ page: 0, field: "title", snippet: infoTitle, source: "info", strength: "weak" });
+  if (infoAuthor) evidence.push({ page: 0, field: "firstAuthor", snippet: infoAuthor, source: "info", strength: "weak" });
+  function xmp(xml: string) {
+    for (const block of xml.matchAll(/<dc:creator\b[^>]*>([\s\S]*?)<\/dc:creator>/gi)) {
+      for (const m of block[1]!.matchAll(/<rdf:li\b[^>]*>([^<]+)<\/rdf:li>/gi))
+        evidence.push({ page: 0, field: "firstAuthor", snippet: m[1]!.trim(), source: "xmp", strength: "weak" });
     }
-  };
-
-  let infoTitle: string | null = null;
-  let infoAuthor: string | null = null;
-  if (infoDict) {
-    const rawTitle = extractPdfDictField(infoDict, "Title");
-    if (isPlausiblePdfTitle(rawTitle)) infoTitle = cleanPdfDecodedText(rawTitle).replace(/\s+/g, " ").trim();
-    const rawAuthor = extractPdfDictField(infoDict, "Author");
-    if (rawAuthor) infoAuthor = cleanPdfDecodedText(rawAuthor).replace(/\s+/g, " ").trim();
-    recordDoiFromText(extractPdfDictField(infoDict, "doi"));
-    recordDoiFromText(extractPdfDictField(infoDict, "DOI"));
-    recordDoiFromText(extractPdfDictField(infoDict, "Subject"));
-    recordDoiFromText(extractPdfDictField(infoDict, "Keywords"));
-  }
-
-  const infoHasExplicitTitleKey = Boolean(infoDict && /\/Title\s*(?:\(|<)/.test(infoDict));
-  const infoHasExplicitAuthorKey = Boolean(infoDict && /\/Author\s*(?:\(|<)/.test(infoDict));
-  if (!infoTitle && !infoHasExplicitTitleKey) {
-    for (const m of latin1.matchAll(/\/Title\s*\(((?:\\.|[^\\()])*)\)|\/Title\s*<([0-9a-fA-F\s]+)>/g)) {
-      const candidate = m[1] !== undefined ? decodePdfLiteralString(m[1]).trim() : decodePdfHexString(m[2]!).trim();
-      if (isPlausiblePdfTitle(candidate)) {
-        infoTitle = candidate.replace(/\s+/g, " ").trim();
-        break;
-      }
+    for (const m of xml.matchAll(/<dc:title\b[^>]*>([\s\S]*?)<\/dc:title>/gi)) {
+      const snippet = m[1]!.replace(/<[^>]+>/g, "").trim();
+      if (isPlausiblePdfTitle(snippet)) evidence.push({ page: 0, field: "title", snippet, source: "xmp", strength: "weak" });
     }
+    for (const m of xml.matchAll(/<(?:prism:doi|pdfx:doi|dc:identifier)\b[^>]*>([^<]+)<\/|(?:prism:doi|pdfx:doi)=["']([^"']+)/gi))
+      addDoi(m[1] ?? m[2]!, "xmp");
   }
-  if (!infoAuthor && !infoHasExplicitAuthorKey) {
-    const fallbackAuthor = extractPdfDictField(latin1, "Author");
-    if (fallbackAuthor) infoAuthor = cleanPdfDecodedText(fallbackAuthor).replace(/\s+/g, " ").trim();
-  }
-
-  // XMP metadata block (plain UTF-8 XML embedded in PDF)
-  const utf8 = buffer.toString("utf8");
-  for (const m of utf8.matchAll(/<dc:title\b[^>]*>[\s\S]*?<rdf:li\b[^>]*>([\s\S]*?)<\/rdf:li>/gi)) {
-    const candidate = m[1] ? cleanPdfDecodedText(m[1]).trim() : null;
-    if (!infoTitle && isPlausiblePdfTitle(candidate)) {
-      infoTitle = candidate.replace(/\s+/g, " ").trim();
-    }
-  }
-  if (!infoAuthor) {
-    const xmpCreatorMatch = /<dc:creator\b[^>]*>[\s\S]*?<rdf:li\b[^>]*>([\s\S]*?)<\/rdf:li>/i.exec(utf8);
-    if (xmpCreatorMatch?.[1]) infoAuthor = cleanPdfDecodedText(xmpCreatorMatch[1]).trim();
-  }
-  for (const m of utf8.matchAll(/<(?:prism:doi|pdfx:doi)\b[^>]*>([\s\S]*?)<\/(?:prism:doi|pdfx:doi)>/gi)) {
-    recordDoiFromText(m[1]);
-  }
-  for (const m of latin1.matchAll(/\/URI\s*\((https?:\/\/(?:dx\.)?doi\.org\/[^)]+)\)/gi)) {
-    recordDoiFromText(m[1]);
-  }
+  xmp(buffer.toString("utf8"));
   const xmpDoi = [...metaDois][0] ?? null;
 
   // Scan stream ... endstream blocks across the entire PDF, skipping binary image/font/xref/objstm streams
@@ -1841,7 +1759,7 @@ export function extractPdfTextAndMetadata(buffer: Buffer): {
     }
     const endIdx = buffer.indexOf(endstreamToken, dataStart);
     if (endIdx === -1) break;
-    const headerContext = buffer.subarray(Math.max(0, startIdx - 420), startIdx).toString("latin1");
+    const headerContext = latin1.slice(Math.max(0, startIdx - 8192, latin1.lastIndexOf("endobj", startIdx) + 6), startIdx);
     const rawStream = buffer.subarray(dataStart, endIdx);
     cursor = endIdx + endstreamToken.length;
 
@@ -1857,19 +1775,25 @@ export function extractPdfTextAndMetadata(buffer: Buffer): {
     if (!decodedBytes) continue;
 
     const rawDecodedLatin1 = decodedBytes.toString("latin1");
-    const contentText = extractTextFromPdfContentStream(rawDecodedLatin1);
+    if (/\/Type\s*\/Metadata\b/.test(headerContext)) {
+      if (/\/Filter/.test(headerContext)) xmp(decodedBytes.toString("utf8"));
+      continue;
+    }
+    const obj = /(\d+)\s+\d+\s+obj\b/.exec(headerContext);
+    const objNum = obj ? Number(obj[1]) : null;
+    const contentText = extractTextFromPdfContentStream(rawDecodedLatin1, fonts.forStream(objNum, headerContext));
     if (contentText.length > 0) {
-      const objMatches = [...headerContext.matchAll(/(?:^|[\r\n]|endobj\s*)(\d+)\s+\d+\s+obj\b/g)];
-      const objNum = objMatches.length > 0 ? Number(objMatches.at(-1)![1]!) : null;
-      const isArxivStamp = /\/arXivStAmP\b/.test(rawDecodedLatin1)
-        || /^\s*arXiv\s*:\s*(?:\d{4}\.\d{4,5}(?:v\d+)?|[a-z][a-z0-9.-]*\/\d{7}(?:v\d+)?)\s*\[[a-z-]+(?:\.[A-Za-z-]+)?\]/im.test(contentText);
+      const isArxivStamp = /\/arXivStAmP\b/i.test(headerContext + "\n" + rawDecodedLatin1)
+        || /\/ArXivWatermark\b(?!\s+\d+\s+\d+\s+R)/i.test(headerContext)
+        || fonts.watermarks.has(objNum ?? -1)
+        || /^\s*arXiv\s*:\s*(?:\d{4}\.\d{4,5}(?:v\d+)?|[a-z][a-z0-9.-]*\/\d{7}(?:v\d+)?)\s*\[[a-z.-]+\]/im.test(contentText);
       extractedStreams.push({ objNum, text: contentText, isArxivStamp });
       totalExtractedChars += contentText.length;
     }
   }
 
   // 尽量将真正的第 1 页内容流排到 pages[0]，避免线性化/重排 PDF 把第 12 页当成首页
-  const firstPageObjs = new Set(findFirstPageContentObjNums(latin1));
+  const firstPageObjs = new Set([...fonts.pages].filter(([,page]) => page === 1).map(([id]) => id));
   let orderedStreams = extractedStreams;
   if (firstPageObjs.size > 0) {
     const front = extractedStreams.filter(s => s.objNum !== null && firstPageObjs.has(s.objNum));
@@ -1896,25 +1820,30 @@ export function extractPdfTextAndMetadata(buffer: Buffer): {
     }
   }
 
-  const stampArxivIds: Array<{ normalized: string; base: string; page: number; snippet: string }> = [];
+  // 首页有多个内容流时按 Contents 顺序合并。独立水印不占用题名和作者所在的首页。
+  const first = [...firstPageObjs].map(n => orderedStreams.find(s => s.objNum === n)?.text ?? "").join("\n").trim();
   const pages = orderedStreams.map((stream, idx) => {
+    const page = fonts.pages.get(stream.objNum ?? -1) ?? (fonts.pages.size ? 0 : idx + 1);
     if (stream.isArxivStamp) {
-      for (const m of stream.text.matchAll(/\barXiv\s*:\s*(\d{4}\.\d{4,5}(?:v\d+)?|[a-z][a-z0-9.-]*\/\d{7}(?:v\d+)?)/gi)) {
-        const parsed = parseArxivId(m[1]!);
-        if (parsed && !stampArxivIds.some(item => item.base === parsed.base)) {
-          stampArxivIds.push({
-            normalized: parsed.normalized,
-            base: parsed.base,
-            page: idx + 1,
-            snippet: stream.text.slice(Math.max(0, (m.index ?? 0) - 20), (m.index ?? 0) + m[0].length + 40).trim(),
-          });
-        }
-      }
+      // 仅升格水印本身，同一流中正文或参考文献提到的其他编号仍为弱信号。
+      const stamp = stream.text.match(/^\s*arxiv\s*:\s*[\w./-]+\s*\[[a-z.-]+\]/im)?.[0]
+        ?? stream.text.replace(/\s+/g, "");
+      const id = /arxiv[:.]?(\d{4}\.\d{4,5}(?:v\d+)?|[a-z][a-z0-9.-]*\/\d{7}(?:v\d+)?)/i.exec(stamp.replace(/\s+/g, ""));
+      if (id) addArxiv(id[1], "arxiv-stamp", page);
+    }
+    for (const m of stream.text.matchAll(/\b(arxiv\s*:\s*[\w./-]+|10\.\d{4,9}\/[^\s"'<>()[\]]+)/gi)) {
+      if (evidence.length > 200) break;
+      const doi = normalizeDoi(m[1]);
+      evidence.push({ page, field: doi ? "doi" : "arxivId", snippet: m[1]!, source: "body", strength: "weak" });
     }
     return stream.text;
   });
 
-  return { infoTitle, infoAuthor, xmpDoi, metaDois: [...metaDois], pages, stampArxivIds };
+  const front = fonts.pages.size ? first : orderedStreams.find(s => !s.isArxivStamp)?.text || pages[0] || "";
+  const headerDoi = /^(?:doi:\s*|https?:\/\/doi\.org\/)?(10\.48550\/arxiv\.[\w./-]+)\s*$/im.exec(
+    stripReferencesSection(front).split(/\n(?:abstract|introduction)\b/i)[0]!.split("\n").slice(0, 8).join("\n"));
+  if (headerDoi) addArxiv(arxivDoi(normalizeDoi(headerDoi[1]))?.normalized, "front:arxiv-doi", 1);
+  return { infoTitle, infoAuthor, xmpDoi, metaDois: [...metaDois], pages, stampArxivIds, evidence, front };
 }
 
 export interface VerifyPdfCommand {
@@ -1934,7 +1863,7 @@ export async function verifyPdfIdentity(command: VerifyPdfCommand): Promise<Veri
     buffer = await fs.readFile(resolved);
   } catch (error) {
     return {
-      outcome: "unreadable",
+      outcome: "unconfirmed",
       statusDetail: "invalid_pdf",
       ocrRequired: false,
       pdfPath: resolved,
@@ -1950,7 +1879,7 @@ export async function verifyPdfIdentity(command: VerifyPdfCommand): Promise<Veri
 
   if (!validatePdfBytes(buffer)) {
     return {
-      outcome: "unreadable",
+      outcome: "unconfirmed",
       statusDetail: "invalid_pdf",
       ocrRequired: false,
       pdfPath: resolved,
@@ -1965,274 +1894,59 @@ export async function verifyPdfIdentity(command: VerifyPdfCommand): Promise<Veri
   }
 
   const extracted = extractPdfTextAndMetadata(buffer);
-  const fullText = extracted.pages.join("\n");
-  const hasReadableContent = fullText.trim().length > 0
-    || Boolean(extracted.infoTitle)
-    || Boolean(extracted.infoAuthor)
-    || Boolean(extracted.xmpDoi);
+  const { expect } = command;
+  const { evidence, metaDois, stampArxivIds } = extracted;
+  const lines = stripReferencesSection(extracted.front).split(/\r?\n/).map(l => l.trim()).filter(Boolean)
+    .slice(0, 30);
+  const end = lines.findIndex(l => /^(?:abstract|introduction|index terms|keywords)\b/i.test(l));
+  const front = frontMatter(end < 0 ? lines : lines.slice(0, end), expect.title);
+  // 首页有作者块时优先使用连贯的标题；否则按与期望的相似度择优展示元数据。
+  const titles = evidence.filter(e => e.field === "title").map(e => ({
+    title: e.snippet, score: expect.title && titlesRoughlyCompatible(expect.title, e.snippet) ? 2 : 0,
+  }));
+  if (front) titles.push({ title: front.title, score: front.authors.length || front.match ? 3 : 1 });
+  const title = titles.sort((a,b) => b.score - a.score)[0]?.title ?? null;
+  const authors = front?.authors ?? [];
+  // 元数据只能补充展示，且须有可信题名配对；相同姓氏出现在这里不能通过核验。
+  const metaAuthors = evidence.filter(e => e.field === "firstAuthor" && e.strength === "weak" &&
+    evidence.some(t => t.source === e.source && t.field === "title" && t.snippet === title))
+    .flatMap(e => authorNames(e.snippet));
+  if (front) evidence.push({ page: 1, field: "title", snippet: front.title, source: "front", strength: "medium" });
+  if (authors[0]) evidence.push({ page: 1, field: "firstAuthor", snippet: authors[0], source: "author-block", strength: "medium" });
 
-  if (!hasReadableContent) {
-    return {
-      outcome: "unreadable",
-      statusDetail: "ocr_required",
-      ocrRequired: true,
-      pdfPath: resolved,
-      pdfVerificationStatus: "valid_pdf",
-      found: { title: null, authors: [], doi: null, arxivId: null },
-      matchedFields: [],
-      mismatchedFields: [],
-      missingInPdfFields: [],
-      evidence: [],
-      note: "PDF passed structural validation but contained no extractable text or metadata (scanned image or unsupported font encoding; OCR required).",
-    };
-  }
+  const matchedFields: string[] = [], mismatchedFields: string[] = [], missingInPdfFields: string[] = [];
+  const compare = (key: string, found: boolean, match: boolean) =>
+    (!found ? missingInPdfFields : match ? matchedFields : mismatchedFields).push(key);
+  const doi = normalizeDoi(expect.doi);
+  const arxiv = parseArxivId(expect.arxivId) ?? arxivDoi(doi);
+  if (doi) compare("doi", !!metaDois.length, metaDois.every(d => d === doi));
+  if (arxiv) compare("arxivId", !!stampArxivIds.length,
+    stampArxivIds.every(a => a.base === arxiv.base && (!arxiv.version || !parseArxivId(a.normalized)?.version || a.normalized === arxiv.normalized)));
+  if (expect.title) compare("title", !!front, !!front?.match);
+  if (expect.firstAuthor) compare("firstAuthor", !!authors.length, authorMatches(authors[0] ?? "", expect.firstAuthor));
 
-  const evidence: VerifyPdfEvidence[] = [];
-  const expectedDoiNormalized = command.expect.doi ? normalizeDoi(command.expect.doi) : null;
-  const expectedArxivParsed = command.expect.arxivId ? parseArxivId(command.expect.arxivId) : null;
-  const allFoundDois = new Set<string>(extracted.metaDois);
-  const allFoundArxivIds = new Map<string, { normalized: string; page: number; snippet: string }>();
-  let foundDoi: string | null = extracted.xmpDoi;
-  let foundArxivId: string | null = null;
-
-  // 1. 优先采纳显式 arXiv 页边戳（不受参考文献污染）
-  for (const stamp of extracted.stampArxivIds) {
-    if (!allFoundArxivIds.has(stamp.base)) {
-      allFoundArxivIds.set(stamp.base, { normalized: stamp.normalized, page: stamp.page, snippet: stamp.snippet });
-    }
-    if (!foundArxivId) {
-      foundArxivId = stamp.normalized;
-    }
-  }
-
-  // 2. 仅从非参考文献正文提取 DOI 与 arXiv ID，防止参考文献区误取他文 ID
-  extracted.pages.forEach((rawPageText, index) => {
-    const pageNumber = index + 1;
-    if (isReferencesOnlyStream(rawPageText)) return;
-    const pageText = stripReferencesSection(rawPageText);
-    if (!pageText.trim()) return;
-
-    for (const doiMatch of pageText.matchAll(/\b(10\.\d{4,9}\/[^\s"'<>)\]&]+)/gi)) {
-      const normalized = normalizeDoi(doiMatch[1]!.replace(/[.,;:]+$/, ""));
-      if (!normalized) continue;
-      allFoundDois.add(normalized);
-      if (!foundDoi || (expectedDoiNormalized && normalized === expectedDoiNormalized)) {
-        foundDoi = normalized;
-        if (!evidence.some(item => item.field === "doi" && item.snippet.toLowerCase().includes(normalized))) {
-          evidence.push({
-            page: pageNumber,
-            field: "doi",
-            snippet: pageText.slice(Math.max(0, (doiMatch.index ?? 0) - 20), (doiMatch.index ?? 0) + doiMatch[0].length + 40).trim(),
-          });
-        }
-      }
-    }
-    for (const arxivMatch of pageText.matchAll(/\barXiv\s*:\s*(\d{4}\.\d{4,5}(?:v\d+)?|[a-z][a-z0-9.-]*\/\d{7}(?:v\d+)?)/gi)) {
-      const parsed = parseArxivId(arxivMatch[1]!);
-      if (!parsed) continue;
-      const snippet = pageText.slice(Math.max(0, (arxivMatch.index ?? 0) - 20), (arxivMatch.index ?? 0) + arxivMatch[0].length + 40).trim();
-      if (!allFoundArxivIds.has(parsed.base)) {
-        allFoundArxivIds.set(parsed.base, { normalized: parsed.normalized, page: pageNumber, snippet });
-      }
-      if (!foundArxivId) {
-        foundArxivId = parsed.normalized;
-      }
-    }
-  });
-
-  if (expectedArxivParsed && allFoundArxivIds.has(expectedArxivParsed.base)) {
-    const hit = allFoundArxivIds.get(expectedArxivParsed.base)!;
-    foundArxivId = hit.normalized;
-    evidence.push({ page: hit.page, field: "arxivId", snippet: hit.snippet });
-  } else if (foundArxivId) {
-    const firstHit = [...allFoundArxivIds.values()][0];
-    if (firstHit) {
-      evidence.push({ page: firstHit.page, field: "arxivId", snippet: firstHit.snippet });
-    }
-  }
-
-  if (expectedDoiNormalized && allFoundDois.has(expectedDoiNormalized)) {
-    foundDoi = expectedDoiNormalized;
-  }
-
-  if (foundDoi && !evidence.some(item => item.field === "doi")) {
-    evidence.push({ page: 0, field: "doi", snippet: `PDF metadata DOI: ${foundDoi}` });
-  }
-
-  const frontPageTitle = extractPlausibleFrontPageTitle(extracted.pages[0] ?? "");
-  const foundTitle = extracted.infoTitle ?? frontPageTitle ?? null;
-  if (foundTitle) {
-    evidence.push({
-      page: extracted.infoTitle && !frontPageTitle ? 0 : 1,
-      field: "title",
-      snippet: foundTitle.slice(0, 200),
-    });
-  }
-  const foundAuthors = extracted.infoAuthor
-    ? extracted.infoAuthor.split(/[;,]|(?:\s+and\s+)/i).map(s => s.trim()).filter(Boolean)
-    : [];
-  if (foundAuthors.length > 0) {
-    evidence.push({ page: 0, field: "authors", snippet: foundAuthors.join(", ").slice(0, 200) });
-  }
-
-  const matchedFields: string[] = [];
-  const mismatchedFields: string[] = [];
-  const missingInPdfFields: string[] = [];
-
-  const normalizedFullText = normalizeTitle(fullText);
-  const compactFullText = normalizedFullText.replace(/\s+/g, "");
-
-  if (command.expect.doi) {
-    if (!foundDoi) {
-      missingInPdfFields.push("doi");
-    } else if (expectedDoiNormalized && (foundDoi === expectedDoiNormalized || allFoundDois.has(expectedDoiNormalized))) {
-      matchedFields.push("doi");
-    } else {
-      mismatchedFields.push("doi");
-    }
-  }
-
-  if (command.expect.arxivId) {
-    const expectedArxiv = parseArxivId(command.expect.arxivId);
-    const actualArxiv = parseArxivId(foundArxivId);
-    if (!actualArxiv) {
-      missingInPdfFields.push("arxivId");
-    } else if (expectedArxiv && actualArxiv.base === expectedArxiv.base) {
-      matchedFields.push("arxivId");
-    } else {
-      mismatchedFields.push("arxivId");
-    }
-  }
-
-  if (command.expect.title) {
-    const expectedTitle = normalizeTitle(command.expect.title);
-    const expectedCompact = expectedTitle.replace(/\s+/g, "");
-    const actualTitle = normalizeTitle(foundTitle);
-    const actualCompact = actualTitle.replace(/\s+/g, "");
-    const titleInPages = expectedTitle.length > 0 && (
-      normalizedFullText.includes(expectedTitle)
-      || (expectedCompact.length >= 12 && compactFullText.includes(expectedCompact))
-    );
-    const actualTitleMatches = Boolean(
-      actualTitle
-      && expectedTitle
-      && (
-        actualTitle === expectedTitle
-        || actualTitle.includes(expectedTitle)
-        || (actualTitle.length >= 8 && expectedTitle.includes(actualTitle))
-        || (expectedCompact.length >= 12 && actualCompact.length >= 12 && (actualCompact.includes(expectedCompact) || expectedCompact.includes(actualCompact)))
-      ),
-    );
-    if (!actualTitle && !titleInPages) {
-      missingInPdfFields.push("title");
-    } else if (actualTitleMatches || titleInPages) {
-      matchedFields.push("title");
-      if (titleInPages && !evidence.some(e => e.field === "title" && e.page > 0)) {
-        const hitPageIdx = extracted.pages.findIndex(p => {
-          const norm = normalizeTitle(p);
-          return norm.includes(expectedTitle) || (expectedCompact.length >= 12 && norm.replace(/\s+/g, "").includes(expectedCompact));
-        });
-        evidence.push({
-          page: hitPageIdx >= 0 ? hitPageIdx + 1 : 1,
-          field: "title",
-          snippet: (extracted.pages[hitPageIdx >= 0 ? hitPageIdx : 0] ?? "").slice(0, 200),
-        });
-      }
-    } else {
-      mismatchedFields.push("title");
-    }
-  }
-
-  if (command.expect.firstAuthor) {
-    const surname = extractFirstAuthorSurname(command.expect.firstAuthor);
-    if (surname) {
-      const surnameLower = surname.toLocaleLowerCase("en-US");
-      const inAuthors = foundAuthors.some(
-        a => extractFirstAuthorSurname(a) === surname || a.toLocaleLowerCase("en-US").includes(surnameLower),
-      );
-      const hitStreamIdx = extracted.pages.findIndex(p => p.toLocaleLowerCase("en-US").includes(surnameLower));
-      const inPages = hitStreamIdx >= 0;
-      if (inAuthors || inPages) {
-        matchedFields.push("firstAuthor");
-        if (inPages && !inAuthors) {
-          const hitText = extracted.pages[hitStreamIdx]!;
-          const pos = hitText.toLocaleLowerCase("en-US").indexOf(surnameLower);
-          evidence.push({
-            page: hitStreamIdx + 1,
-            field: "firstAuthor",
-            snippet: hitText.slice(Math.max(0, pos - 40), pos + surnameLower.length + 80).trim(),
-          });
-        }
-      } else if (foundAuthors.length === 0 && extracted.pages.length === 0) {
-        missingInPdfFields.push("firstAuthor");
-      } else {
-        mismatchedFields.push("firstAuthor");
-      }
-    }
-  }
-
-  // 判定优先级：DOI > arXiv ID > 标题+首作者 > 标题；同时防御“DOI 正确但标题+首作者明确指向另一篇论文”的错配（如 IPStash 案例）。
-  const expectedCount = matchedFields.length + mismatchedFields.length + missingInPdfFields.length;
-  const hasDoiMatch = matchedFields.includes("doi");
-  const hasArxivMatch = matchedFields.includes("arxivId");
-  const hasTitleMatch = matchedFields.includes("title");
-  const hasAuthorMatch = matchedFields.includes("firstAuthor");
-
-  const hasHardContradiction = (
-    mismatchedFields.includes("doi")
-    || mismatchedFields.includes("arxivId")
-    || (mismatchedFields.includes("title") && mismatchedFields.includes("firstAuthor"))
-    || (mismatchedFields.includes("title") && !hasAuthorMatch)
-    || (mismatchedFields.includes("firstAuthor") && !hasDoiMatch && !hasArxivMatch)
-  );
-
-  let verified = false;
-  let statusDetail: VerifyPdfStatusDetail = "mismatch";
-  if (expectedCount > 0 && !hasHardContradiction) {
-    const allMatched = mismatchedFields.length === 0 && missingInPdfFields.length === 0;
-    if (allMatched) {
-      verified = true;
-      statusDetail = "verified_all";
-    } else if (hasDoiMatch) {
-      verified = true;
-      statusDetail = "verified_by_doi";
-    } else if (hasArxivMatch) {
-      verified = true;
-      statusDetail = "verified_by_arxiv_id";
-    } else if (hasTitleMatch && hasAuthorMatch) {
-      verified = true;
-      statusDetail = "verified_by_title_and_author";
-    }
-  }
-
-  const outcome: VerifyPdfResult["outcome"] = verified ? "verified" : "mismatch";
-
-  const note = verified
-    ? missingInPdfFields.length > 0 || mismatchedFields.length > 0
-      ? `PDF identity verified (${statusDetail}) on ${matchedFields.join(", ")}${missingInPdfFields.length > 0 ? `; not printed in PDF: ${missingInPdfFields.join(", ")}` : ""}${mismatchedFields.length > 0 ? `; noisy field ignored: ${mismatchedFields.join(", ")}` : ""}.`
-      : `PDF identity verified on ${matchedFields.join(", ")}.`
-    : expectedCount === 0
-      ? "No expected identity fields (doi, arxivId, title, firstAuthor) were provided; only PDF structural integrity was verified."
-      : mismatchedFields.length > 0
-        ? `PDF identity mismatch on ${mismatchedFields.join(", ")}${missingInPdfFields.length > 0 ? `; missing in PDF: ${missingInPdfFields.join(", ")}` : ""}.`
-        : `Expected identifier(s) not found in PDF text/metadata: ${missingInPdfFields.join(", ")}; manual version confirmation required.`;
-
+  // 强标识之间不投票。即便其中一个命中，另一个明确冲突仍须拒绝。
+  const hardConflict = mismatchedFields.some(k => k === "doi" || k === "arxivId") ||
+    (front && front.i < 5 && front.title.length >= 12 && mismatchedFields.includes("title") && mismatchedFields.includes("firstAuthor"));
+  const strong = matchedFields.includes("doi") || matchedFields.includes("arxivId");
+  const pair = matchedFields.includes("title") && matchedFields.includes("firstAuthor");
+  const outcome = hardConflict ? "contradicted" : strong || pair ? "verified" : "unconfirmed";
+  const ocrRequired = !extracted.pages.length && !evidence.length;
+  const statusDetail: VerifyPdfStatusDetail = outcome === "verified"
+    ? matchedFields.includes("doi") ? "verified_by_doi" : strong ? "verified_by_arxiv_id" : "verified_by_title_and_author"
+    : ocrRequired ? "ocr_required" : outcome;
   return {
-    outcome,
-    statusDetail,
-    ocrRequired: false,
-    pdfPath: resolved,
-    pdfVerificationStatus: "valid_pdf",
-    found: {
-      title: foundTitle,
-      authors: foundAuthors,
-      doi: foundDoi,
-      arxivId: foundArxivId,
-    },
-    matchedFields,
-    mismatchedFields,
-    missingInPdfFields,
-    evidence,
-    note,
+    outcome, statusDetail, ocrRequired, pdfPath: resolved, pdfVerificationStatus: "valid_pdf",
+    found: { title, authors: authors.length ? authors : metaAuthors, doi: metaDois[0] ?? null, arxivId: stampArxivIds[0]?.normalized ?? null },
+    evidence, matchedFields, mismatchedFields, missingInPdfFields,
+    note: outcome === "verified" ? "身份已核验 " + matchedFields.join(", ")
+      : hardConflict ? "身份冲突 " + mismatchedFields.join(", ")
+      : "身份依据不足，请人工核对标识、首页题名和首作者。" + (ocrRequired ? " 需要 OCR。" : ""),
   };
+}
+
+/** 所有自动发布和手动绑定共用此决策。未知状态与无效文件一律拒绝。 */
+export function decidePublication(check?: Pick<VerifyPdfResult, "outcome" | "pdfVerificationStatus">) {
+  if (!check || check.pdfVerificationStatus !== "valid_pdf") return "discard";
+  return check.outcome === "verified" ? "publish" : check.outcome === "unconfirmed" ? "review" : "discard";
 }

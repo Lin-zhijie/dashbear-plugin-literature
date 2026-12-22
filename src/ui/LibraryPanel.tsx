@@ -33,7 +33,10 @@ const labels: Record<string, string> = {
   review: "需核对",
 };
 const presets: Record<string, object[]> = {
-  待精读: [{ hasPdf: true, identity: "verified", hasAiReport: false }],
+  待精读: [{ reading: "core", hasAiReport: false }],
+  待分诊: [{ reading: "untriaged" }],
+  背景速览: [{ reading: "skim" }],
+  偏题排除: [{ reading: "excluded" }],
   缺托管正文: [{ hasPdf: false }],
   近三年综述: [{ recentYears: 3, category: "survey" }],
 };
@@ -383,9 +386,7 @@ export function LibraryPanel({ bridge, scan, start, close, refresh }: Props) {
                       <span> · {r.identity}</span>
                     )}
                     {"issue" in r && r.issue && <small>{r.issue}</small>}
-                    {"candidate" in r && r.candidate && (
-                      <small>待核对文件 {r.candidate}</small>
-                    )}
+                    {"gap" in r && r.gap && <small>{r.gap.nextAction}</small>}
                     {result.dryRun &&
                       "suggestions" in r &&
                       r.suggestions?.map((g) => (

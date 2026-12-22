@@ -1,3 +1,4 @@
+import { errorCategoryValues, gapKinds } from "../domain/literature-gap.js";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import {
@@ -8,6 +9,8 @@ import {
   type PluginTraceSink,
 } from "../types/plugin-contract.js";
 import type { LiteratureScopeResolver, LiteratureService } from "../application/literature-service.js";
+import { cliAccessSchema } from "../cli/entry.js";
+import { readingDepths, triageValues } from "../core/attention.js";
 import { literatureCorpusCategoryValues } from "../domain/literature-corpus.js";
 import {
   citationDirectionValues,
@@ -175,12 +178,13 @@ const guidanceCategorySchema = z.object({
 });
 
 export const literatureGuidanceOutputSchema = z.object({
+  cli: cliAccessSchema.optional(),
   traceId: z.string(),
   mode: z.enum(["bootstrap", "category", "entry"]),
   plugin: z.literal("literature"),
   philosophy: z.string().optional(),
   entry: guidanceEntryFullSchema.optional(),
-  entryIndex: z.array(guidanceEntryMetaSchema),
+  entryIndex: z.array(guidanceEntryMetaSchema.pick({ id: true, title: true, summary: true, triggers: true })),
   categories: z.array(guidanceCategorySchema),
   entries: z.array(guidanceEntryFullSchema).optional(),
   instructions: z.array(z.string()),
@@ -200,7 +204,7 @@ export const searchOutputSchema = z.object({
     outcome: z.enum(searchOutcomeStatusValues),
     retryCount: z.number().int().nonnegative(),
     retryAfter: z.string().nullable(),
-    errorCategory: z.string().nullable(),
+    errorCategory: z.enum(errorCategoryValues).nullable(),
     note: z.string().nullable(),
     recoverableToday: z.boolean().optional(),
     recommendedFallbackSources: z.array(z.enum(literatureSourceValues)).optional(),
@@ -233,7 +237,7 @@ const citationSourceOutcomeSchema = z.object({
   outcome: z.enum(searchOutcomeStatusValues),
   retryCount: z.number().int().nonnegative(),
   retryAfter: z.string().nullable(),
-  errorCategory: z.string().nullable(),
+  errorCategory: z.enum(errorCategoryValues).nullable(),
   note: z.string().nullable(),
   recoverableToday: z.boolean().optional(),
 });
@@ -429,6 +433,8 @@ const verifyPdfCoreSchema = z.object({
   mismatchedFields: z.array(z.string()),
   missingInPdfFields: z.array(z.string()),
   evidence: z.array(z.object({
+    source: z.string(),
+    strength: z.enum(["strong", "medium", "weak"]),
     page: z.number().int().nonnegative(),
     field: z.string(),
     snippet: z.string(),
@@ -453,7 +459,8 @@ export const downloadOutputSchema = z.object({
     engine: z.enum(["browser", "http"]),
     candidatesTried: z.array(z.string()),
     failureKind: z.enum(downloadFailureKindValues).nullable(),
-    errorCategory: z.string().nullable().optional(),
+    errorCategory: z.enum(errorCategoryValues).nullable().optional(),
+    retryAfter: z.string().nullable().optional(),
     errorMessage: z.string().nullable(),
     warnings: z.array(z.string()),
     alternativeSources: z.array(z.object({
@@ -494,6 +501,12 @@ export const exportOutputSchema = z.object({
 });
 
 const corpusEntrySchema = z.object({
+  materialState: z.enum(["none", "reference", "managed", "brokenReference"]).optional(),
+  gap: z.object({
+    kind: z.enum(gapKinds), retryable: z.boolean(), retryAfter: z.string().nullable(),
+    reason: z.string(), nextAction: z.string(),
+    alternatives: z.array(z.object({ source: z.string(), url: z.string(), note: z.string() })),
+  }).nullable().optional(),
   key: z.string(),
   group: z.string().nullable(),
   directory: z.string(),
@@ -502,6 +515,14 @@ const corpusEntrySchema = z.object({
   name: z.string().nullable(),
   category: z.enum(literatureCorpusCategoryValues).nullable(),
   summary: z.string().nullable(),
+  reading: z.object({
+    depth: z.enum(readingDepths), decidedAt: z.string(),
+    note: z.string().optional(), decidedInRun: z.string().optional(),
+  }).optional(),
+  attention: z.object({
+    triage: z.enum(triageValues), corePending: z.boolean(), locatorMissing: z.boolean(),
+    qaPending: z.boolean(), downloadGap: z.boolean(),
+  }).optional(),
   provenance: z.object({
     surveyRound: z.number().int().positive().nullable(),
     discoveredVia: z.string().nullable(),
@@ -538,7 +559,18 @@ const corpusEntrySchema = z.object({
   }),
 });
 
+const reminderSchema = z.object({
+  count: z.number().int().positive(),
+  keys: z.array(z.string()).max(20),
+  command: z.string(),
+});
+
 export const corpusOutputSchema = z.object({
+  next: z.object({
+    untriaged: reminderSchema.optional(),
+    corePending: reminderSchema.optional(),
+    qaPending: reminderSchema.optional(),
+  }).optional(),
   traceId: z.string(),
   corpusRoot: z.string(),
   exists: z.boolean(),
@@ -557,7 +589,6 @@ export const corpusOutputSchema = z.object({
     kind: z.enum(["record_missing", "record_unreadable", "pdf_missing", "duplicate_key", "unknown_category", "directory_has_no_known_file"]),
     detail: z.string(),
   })),
-  readingHint: z.string().optional(),
 });
 
 export interface LiteratureToolDependencies {
@@ -592,7 +623,7 @@ export function literatureOperations(dependencies: LiteratureToolDependencies,
     "literature_get_guidance",
     {
       title: "文献台使用哲学与领域经验",
-      description: "文献台独立的四层经验入口：category=\"bootstrap\" 返回文献调研哲学、资产落盘规范、默认精读动作与完整经验目录（entryIndex）；按 entryId 或 category=\"literature_workflow\"（端到端调研/精读 Playbook）/ category=\"academic_search\"（学术检索总包、各学科顶会顶刊子包、精读落盘规范与出版平台观测）读取正文。同一会话内已读且有效时复用，不重复读取。",
+      description: "文献台独立的四层经验入口：category=\"bootstrap\" 返回文献调研哲学、资产落盘规范、阅读分诊与精简经验目录（entryIndex）；按 entryId 或 category=\"literature_workflow\"（端到端调研/精读 Playbook）/ category=\"academic_search\"（学术检索总包、各学科顶会顶刊子包、精读落盘规范与出版平台观测）读取正文。同一会话内已读且有效时复用。命令见 dashbear-literature --help。",
       inputSchema: z.object({
         category: z.string().trim().min(1).max(80).default("bootstrap").describe("bootstrap 读取入口哲学与完整目录；literature_workflow 读取文献调研与精读 Playbook；academic_search 读取学术检索与精读方法正文；all 读取全部启用条目"),
         entryId: z.string().trim().min(1).max(80).optional().describe("按稳定条目 ID 读取单篇经验正文（如 gent_lit_wf_survey、gent_lit_wf_deep_read、gent_lit_master_guide、gent_lit_corpus_practice、gent_lit_dir_cs）"),
@@ -877,6 +908,12 @@ export function literatureOperations(dependencies: LiteratureToolDependencies,
           evidenceType: z.enum(evidenceTypeValues).optional(),
           record: anyRecordSchema,
           downloadEvidence: z.object({
+            errorMessage: z.string().nullable().optional(),
+            errorCategory: z.enum(errorCategoryValues).nullable().optional(),
+            failureKind: z.enum(downloadFailureKindValues).nullable().optional(),
+            retryAfter: z.string().nullable().optional(),
+            fullTextStatus: z.string().nullable().optional(),
+            paperIdentityStatus: z.enum(paperIdentityStatusValues).nullable().optional(),
             localPdfPath: z.string().trim().min(1).max(2048).optional(),
             downloadStatus: z.string().trim().min(1).max(64).optional(),
             requestedUrl: z.string().trim().min(1).max(2000).optional(),
@@ -974,7 +1011,7 @@ export function literatureOperations(dependencies: LiteratureToolDependencies,
     "literature_download",
     {
       title: "单篇论文 PDF 下载",
-      description: "给入具体论文文章页、DOI 链接或 PDF 链接下载正文 PDF：内置 8 级链接优先级打分、补充材料排除、%PDF-/%%EOF 完整性校验、排他写入不覆盖、验证页识别与不误判护栏，分离 VerificationRequired 与 DownloadError，并在失败/验证拦截时给出合法 OA 替代线索；未传 expect 时 paperIdentityStatus 固定为 unverified，传入 expect 时自动执行落地页预检与下载后身份核验（可选 quarantineOnMismatch 自动隔离错配 PDF）。",
+      description: "给入具体论文文章页、DOI 链接或 PDF 链接下载正文 PDF：内置 8 级链接优先级打分、补充材料排除、%PDF-/%%EOF 完整性校验、排他写入不覆盖、验证页识别与不误判护栏，分离 VerificationRequired 与 DownloadError，并在失败/验证拦截时给出合法 OA 替代线索；未传 expect 时 paperIdentityStatus 固定为 unverified，传入 expect 时自动执行落地页预检与下载后身份核验，硬冲突丢弃，依据不足仅保留待复核候选。",
       inputSchema: z.object({
         url: z.string().trim().min(1).max(2000).describe("具体文章详情页、DOI 链接或 PDF 链接"),
         outputPath: z.string().trim().min(1).max(2048).describe(`PDF 保存路径（必须在调用方 allowedRoots 内，绝不覆盖已有文件）；必须显式给定，系统不代为推断。长期保留的论文请写到 ${rootLabel}/literature/papers/[<group>/]<key>/paper.pdf`),
@@ -990,7 +1027,7 @@ export function literatureOperations(dependencies: LiteratureToolDependencies,
           title: z.string().trim().min(1).max(1000).optional(),
           firstAuthor: z.string().trim().min(1).max(200).optional(),
         }).optional().describe("可选：目标论文期望标识；传入后自动执行落地页预检与下载后 PDF 身份核验并附带 identityCheck"),
-        quarantineOnMismatch: z.boolean().default(false).describe("可选：传入 expect 且下载后核验为 mismatch 时，是否自动将文件隔离至同级 qa-failed/ 目录（默认 false）"),
+        quarantineOnMismatch: z.boolean().default(false).describe("兼容旧调用，硬冲突始终清理"),
       }),
       outputSchema: downloadOutputSchema,
       annotations: {
@@ -1037,7 +1074,7 @@ export function literatureOperations(dependencies: LiteratureToolDependencies,
     "literature_verify_pdf",
     {
       title: "PDF 论文身份核验",
-      description: "核验已下载 PDF 文件是否为期望的目标论文（身份核验，非内容对错评审）：从 PDF 首页/正文与元数据提取标题、作者、DOI、arXiv ID 并比对，输出 verified / mismatch / unreadable 及页码与文本证据片段。",
+      description: "核验已下载 PDF 文件是否为期望的目标论文（身份核验，非内容对错评审）：从 PDF 首页/正文与元数据提取标题、作者、DOI、arXiv ID 并比对，输出 verified / contradicted / unconfirmed 及页码与文本证据片段。",
       inputSchema: z.object({
         pdfPath: z.string().trim().min(1).max(2048).describe("本地 PDF 文件路径（必须在 allowedRoots 内）"),
         expect: z.object({

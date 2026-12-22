@@ -1,3 +1,4 @@
+import { attention, triageValues } from "../core/attention.js";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import type {
@@ -9,6 +10,7 @@ import { atomic, digest, json, readOptional, within } from "./storage.js";
 const condition = z
   .strictObject({
     inGroup: z.string().optional(),
+    reading: z.enum(triageValues).optional(),
     hasPdf: z.boolean().optional(),
     hasAiReport: z.boolean().optional(),
     hasHumanReport: z.boolean().optional(),
@@ -54,6 +56,9 @@ export const groupEdit = z.object({
   name: fields.name.optional(),
   parent: z.string().optional(),
   keys: z.array(z.string()).default([]),
+  ungrouped: z.boolean().optional(),
+  round: z.number().int().positive().optional(),
+  query: z.string().trim().min(1).optional(),
   aliases: z.array(z.string()).optional(),
   all: rule.optional(),
   auto: rule.nullable().optional(),
@@ -102,7 +107,7 @@ function validate(groups: Group[]) {
 }
 export async function loadGroups(root: string, scan: Scan) {
   const target = await within(root, "literature", "groups.json");
-  const raw = await readOptional(target);
+  let raw = await readOptional(target);
   const stored = raw === null ? [] : book.parse(JSON.parse(raw)).groups;
   // Only supplemental memberships are persisted. Rebuild primary memberships on every scan.
   const folders = new Set(scan.groups.map((g) => g.name));
@@ -166,6 +171,7 @@ export async function loadGroups(root: string, scan: Scan) {
         await atomic(backup, raw, await readOptional(backup));
       }
       await atomic(target, next, raw);
+      raw = next; // 同一写锁内，先登记目录再保存附加成员。
     },
   };
 }
@@ -244,6 +250,7 @@ function matches(
   return conditions.every(
     (c) =>
       (c.inGroup === undefined || sets.get(c.inGroup)?.has(p.key)) &&
+      (!c.reading || attention(p).triage === c.reading) &&
       (c.hasPdf === undefined || p.files.pdf === c.hasPdf) &&
       (c.hasAiReport === undefined || p.files.aiReport === c.hasAiReport) &&
       (c.hasHumanReport === undefined ||

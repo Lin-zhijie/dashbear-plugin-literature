@@ -1,3 +1,4 @@
+import { quote, readingNext } from "./next.js";
 import { promises as fs } from "node:fs";
 import path from "node:path";
 import {
@@ -67,6 +68,7 @@ export interface LiteratureServiceOptions {
   sourcesRuntime?: LiteratureSourcesRuntime;
   downloadRuntime?: DownloadRuntime;
   guidanceDir?: string;
+  expert?: boolean;
   mode?: PluginMode;
   resolveScope?: LiteratureScopeResolver;
 }
@@ -83,7 +85,7 @@ export class LiteratureService {
     this.sources = new LiteratureSourceClient(options.sourcesRuntime);
     this.citationsClient = new LiteratureCitationsClient(options.sourcesRuntime);
     this.downloadRuntime = options.downloadRuntime ?? {};
-    this.guidanceProvider = new LiteratureGuidanceProvider(options.guidanceDir);
+    this.guidanceProvider = new LiteratureGuidanceProvider(options.expert ? { expert: true } : options.guidanceDir);
     this.mode = options.mode ?? "standalone";
     this.scopeResolver = options.resolveScope;
   }
@@ -112,7 +114,7 @@ export class LiteratureService {
     command: { topicId?: string; workspaceRoot?: string } & ScanCorpusOptions,
     trace: PluginTraceRecorder,
     resolverOverride?: LiteratureScopeResolver,
-  ): Promise<LiteratureCorpusScan & { readingHint?: string }> {
+  ): Promise<LiteratureCorpusScan & ReturnType<typeof readingNext>> {
     const resolver = resolverOverride ?? this.scopeResolver;
     let workspaceRoot: string;
     let scopeId: string;
@@ -138,20 +140,19 @@ export class LiteratureService {
       ...(command.group === undefined ? {} : { group: command.group }),
       ...(command.round === undefined ? {} : { round: command.round }),
     });
-    const unread = scan.entries.filter(entry => entry.files.pdf && !entry.files.aiReport);
-    const ready = unread.filter(e=>e.facts.identityStatus==="verified").length;
-    const readingHint = scan.entries.length
-      ? "当前结果中，"+(unread.length-ready)+" 篇正文应先核对身份，"+ready+" 篇已核验可精读，"+
-        scan.counts.withAiReport+' 篇已有 AI 报告。'+(ready?'精读规范见 literature_get_guidance(entryId="gent_lit_corpus_practice")。':"")
-      : undefined;
-
     trace.step("literature_corpus", {
       scopeId,
       exists: scan.exists,
       entries: scan.counts.entries,
       issues: scan.issues.length,
     });
-    return readingHint ? { ...scan, readingHint } : scan;
+    return {
+      ...scan,
+      ...readingNext(scan.entries, workspaceRoot, [
+        ...(command.group ? ["--group " + quote(command.group)] : []),
+        ...(command.round ? ["--round " + command.round] : []),
+      ]),
+    };
   }
 
   async briefings(workspaceRoot: string): Promise<LiteratureBriefingsScan> {

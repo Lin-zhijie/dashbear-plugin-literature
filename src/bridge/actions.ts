@@ -88,18 +88,18 @@ export async function handleLiteratureBridgeAction(
     case "readme.sync": return locked(scope.workspaceRoot,()=>syncSnapshot(scope.workspaceRoot));
     case "guidance.snapshot":
     case "guidance.getSnapshot": {
-      return new LiteratureGuidanceProvider().snapshot(mode);
+      return new LiteratureGuidanceProvider({ expert: input.expert === true }).snapshot(mode);
     }
 
     case "guidance.saveEntry": {
-      return new LiteratureGuidanceProvider().saveEntry(
+      return new LiteratureGuidanceProvider({ expert: input.expert === true }).saveEntry(
         input as SaveLiteratureGuidanceEntryInput,
         mode,
       );
     }
 
     case "guidance.resetEntry": {
-      return new LiteratureGuidanceProvider().resetEntry(
+      return new LiteratureGuidanceProvider({ expert: input.expert === true }).resetEntry(
         input as ResetLiteratureGuidanceEntryInput,
         mode,
       );

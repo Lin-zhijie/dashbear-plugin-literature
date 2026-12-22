@@ -33,7 +33,7 @@
 ## 三、时效、引用与质量判断要点
 
 - **极高时效权重（近 6–18 个月优先）**：神经网络方向半年即可发生范式迁移。调研时必须明确检查近 1–2 届 NeurIPS/ICML/ICLR/CVPR/ACL 以及近 6–12 个月的 arXiv 高信号新作，**绝不能用高引用门槛过滤近期论文**。
-- **保留预印本与顶会录用版的关系**：同一工作常先挂 arXiv `v1`，随后被 ICLR/NeurIPS 录用并更新到 `v2`/`v3`。用 `literature_audit(dedupe)` 识别 `possible_duplicates` 与 `arxiv_versions`，优先以最新的顶会 Camera-ready 或最新 arXiv 版本为精读对象。
+- **保留预印本与顶会录用版的关系**：同一工作常先挂 arXiv `v1`，随后被 ICLR/NeurIPS 录用并更新到 `v2`/`v3`。用 `dashbear-literature audit dedupe` 识别 `possible_duplicates` 与 `arxiv_versions`，优先以最新的顶会 Camera-ready 或最新 arXiv 版本为精读对象。
 - **审视实验含金量的四个关键点**：
   1. **消融实验（Ablation Study）**：是否拆解证明了每个新模块的独立贡献，而非靠调参或加大数据量堆出涨点；
   2. **基线公平性**：对比基线是否在相同骨干网络、相同训练 token/算力预算与相同评测模板下测得；
@@ -45,5 +45,5 @@
 
 ## 四、常见盲区提示
 
-- OpenReview（ICLR / NeurIPS / TMLR）和 arXiv 的论文大多提供官方开放 PDF，用 `literature_download` 获取成功率高，且下完后仍须用 `literature_verify_pdf` 确认版本与身份无误。
+- OpenReview（ICLR / NeurIPS / TMLR）和 arXiv 的论文大多提供官方开放 PDF，用 `dashbear-literature download` 获取成功率高，且下完后仍须用 `dashbear-literature verify` 确认版本与身份无误。
 - 当研究涉及神经网络硬件加速、低比特量化芯片或分布式通信时，务必同步联动查阅 `gent_lit_dir_cs`、`gent_lit_dir_ic` 或 `gent_lit_dir_netcomm`。

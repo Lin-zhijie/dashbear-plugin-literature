@@ -1,3 +1,4 @@
+import { httpCategory, type ErrorCategory } from "../domain/literature-gap.js";
 import {
   extractFirstAuthorSurname,
   normalizeDoi,
@@ -42,6 +43,8 @@ export interface SearchLiteratureCommand {
 }
 
 export interface ResolveLiteratureCommand {
+  /** 自动补录遇限流立即降级，独立取证保留默认重试。 */
+  maxRetries?: 0 | 1;
   doi?: string;
   pmid?: string;
   arxivId?: string;
@@ -296,7 +299,7 @@ interface HttpFetchResult {
   retryCount: number;
   retryAfter: string | null;
   failureOutcome: Exclude<SearchOutcomeStatus, "succeeded" | "empty"> | null;
-  errorCategory: string | null;
+  errorCategory: ErrorCategory | null;
   note: string | null;
 }
 
@@ -398,7 +401,7 @@ export class LiteratureSourceClient {
             retryCount,
             retryAfter: lastRetryAfter,
             failureOutcome: "unavailable",
-            errorCategory: `http_${response.status}`,
+            errorCategory: httpCategory(response.status),
             note: `Source ${source} returned HTTP ${response.status}.`,
           };
         }
@@ -528,7 +531,7 @@ export class LiteratureSourceClient {
           outcome: "unavailable",
           retryCount: searchHttp.retryCount,
           retryAfter: searchHttp.retryAfter,
-          errorCategory: `http_${searchHttp.httpStatus}`,
+          errorCategory: httpCategory(searchHttp.httpStatus),
           note: `PubMed esearch returned HTTP ${searchHttp.httpStatus}.`,
         }, []);
       }
@@ -591,7 +594,7 @@ export class LiteratureSourceClient {
           outcome: fetchHttp.failureOutcome ?? "unavailable",
           retryCount: searchHttp.retryCount + fetchHttp.retryCount,
           retryAfter: fetchHttp.retryAfter,
-          errorCategory: fetchHttp.errorCategory ?? `http_${fetchHttp.httpStatus}`,
+          errorCategory: fetchHttp.errorCategory ?? httpCategory(fetchHttp.httpStatus),
           note: fetchHttp.note ?? `PubMed efetch failed with HTTP ${fetchHttp.httpStatus}.`,
         }, []);
       }
@@ -641,7 +644,7 @@ export class LiteratureSourceClient {
           outcome: http.failureOutcome ?? "unavailable",
           retryCount: http.retryCount,
           retryAfter: http.retryAfter,
-          errorCategory: http.errorCategory ?? `http_${http.httpStatus}`,
+          errorCategory: http.errorCategory ?? httpCategory(http.httpStatus),
           note: http.note ?? `arXiv returned HTTP ${http.httpStatus}.`,
         }, []);
       }
@@ -693,7 +696,7 @@ export class LiteratureSourceClient {
           outcome: http.failureOutcome ?? "unavailable",
           retryCount: http.retryCount,
           retryAfter: http.retryAfter,
-          errorCategory: http.errorCategory ?? `http_${http.httpStatus}`,
+          errorCategory: http.errorCategory ?? httpCategory(http.httpStatus),
           note: http.note ?? `Crossref returned HTTP ${http.httpStatus}.`,
         }, []);
       }
@@ -753,7 +756,7 @@ export class LiteratureSourceClient {
           outcome: http.failureOutcome ?? "unavailable",
           retryCount: http.retryCount,
           retryAfter: http.retryAfter,
-          errorCategory: http.errorCategory ?? `http_${http.httpStatus}`,
+          errorCategory: http.errorCategory ?? httpCategory(http.httpStatus),
           note: http.note ?? `OpenAlex returned HTTP ${http.httpStatus}.`,
         }, []);
       }
@@ -817,7 +820,7 @@ export class LiteratureSourceClient {
         outcome: http.failureOutcome ?? "unavailable",
         retryCount: http.retryCount,
         retryAfter: http.retryAfter,
-        errorCategory: http.errorCategory ?? `http_${http.httpStatus}`,
+        errorCategory: http.errorCategory ?? httpCategory(http.httpStatus),
         note: http.note ?? `Semantic Scholar returned HTTP ${http.httpStatus}.`,
       }, []);
     }
@@ -879,7 +882,7 @@ export class LiteratureSourceClient {
     // 1. DOI 分诊：先查 doiRA，再按注册机构决定取证路径；绝不把 Crossref 404 当成论文不存在。
     if (normalizedDoi) {
       const raUrl = `https://doi.org/doiRA/${encodeURIComponent(normalizedDoi)}`;
-      const raHttp = await this.fetchWithDiscipline("doiRA", raUrl, { "User-Agent": ua }, timeoutMs, 1);
+      const raHttp = await this.fetchWithDiscipline("doiRA", raUrl, { "User-Agent": ua }, timeoutMs, command.maxRetries ?? 1);
       if (raHttp.response && raHttp.response.ok) {
         try {
           const payload = await raHttp.response.json() as Array<{ RA?: unknown; status?: unknown }>;
@@ -926,7 +929,7 @@ export class LiteratureSourceClient {
       // 查 Crossref（Crossref 或未知注册机构时优先查；非 Crossref 也可尝试但明确不把 404 当不存在）
       if (!isNonCrossrefRa) {
         const crUrl = `https://api.crossref.org/works/${encodeURIComponent(normalizedDoi)}?mailto=${encodeURIComponent(mailto)}`;
-        const crHttp = await this.fetchWithDiscipline("crossref", crUrl, { "User-Agent": ua }, timeoutMs, 1);
+        const crHttp = await this.fetchWithDiscipline("crossref", crUrl, { "User-Agent": ua }, timeoutMs, command.maxRetries ?? 1);
         if (crHttp.response?.status === 200) {
           try {
             const payload = await crHttp.response.json() as { message?: Record<string, unknown> };
@@ -1097,7 +1100,7 @@ export class LiteratureSourceClient {
     // 2. arXiv ID 解析
     if (parsedArxiv) {
       const url = `https://export.arxiv.org/api/query?id_list=${encodeURIComponent(parsedArxiv.normalized)}`;
-      const http = await this.fetchWithDiscipline("arxiv", url, { "User-Agent": ua }, timeoutMs, 1);
+      const http = await this.fetchWithDiscipline("arxiv", url, { "User-Agent": ua }, timeoutMs, command.maxRetries ?? 1);
       if (http.response?.status === 200) {
         try {
           const parsed = parseArxivAtomXml(await http.response.text());
@@ -1185,7 +1188,7 @@ export class LiteratureSourceClient {
     // 3. PMID 解析
     if (normalizedPmid) {
       const url = `https://eutils.ncbi.nlm.nih.gov/entrez/eutils/efetch.fcgi?db=pubmed&id=${encodeURIComponent(normalizedPmid)}&retmode=xml`;
-      const http = await this.fetchWithDiscipline("pubmed", url, { "User-Agent": ua }, timeoutMs, 1);
+      const http = await this.fetchWithDiscipline("pubmed", url, { "User-Agent": ua }, timeoutMs, command.maxRetries ?? 1);
       if (http.response?.status === 200) {
         try {
           const articles = parsePubMedArticlesXml(await http.response.text());
@@ -1281,7 +1284,7 @@ export class LiteratureSourceClient {
       url.searchParams.set("mailto", mailto);
       const endpoint = url.toString();
 
-      const http = await this.fetchWithDiscipline("crossref", endpoint, { "User-Agent": ua }, timeoutMs, 1);
+      const http = await this.fetchWithDiscipline("crossref", endpoint, { "User-Agent": ua }, timeoutMs, command.maxRetries ?? 1);
       if (http.response?.status === 200) {
         try {
           const payload = await http.response.json() as { message?: { items?: unknown } };

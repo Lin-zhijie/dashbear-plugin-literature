@@ -19,7 +19,7 @@
 | **软件工程与编程语言** | **ICSE**、**FSE**、**ASE**、**ISSTA**、**PLDI**、**POPL**、**OOPSLA** | **IEEE TSE**、**ACM TOSEM**、ACM TOPLAS | 真实大型代码库评测、形式化保证或实证有效性威胁（Threats to Validity） |
 | **数据库与数据系统** | **SIGMOD**、**VLDB (PVLDB)**、**ICDE** | **ACM TODS**、**VLDB Journal** | 事务吞吐、索引/存储引擎、查询优化、标准基准（TPC-C/TPC-H/YCSB） |
 
-*中文参考（如课题涉及国内进展）*：《计算机学报》《软件学报》《计算机研究与发展》（注意英文库收录不全，需结合 `literature_resolve` 注册机构分诊与中文库核对）。
+*中文参考（如课题涉及国内进展）*：《计算机学报》《软件学报》《计算机研究与发展》（注意英文库收录不全，需结合 `dashbear-literature resolve` 注册机构分诊与中文库核对）。
 
 ---
 

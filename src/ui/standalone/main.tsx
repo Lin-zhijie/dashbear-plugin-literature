@@ -1,6 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { PluginGuidanceSnapshot, PluginHostBridge, PluginRuntimeDependencyStatus, WorkspaceScope } from "../../types/plugin-contract.js";
-import type { LiteratureClientStatus } from "../../standalone/client-registration.js";
 import { LiteratureWorkspace, type LiteratureNavLocation, type LiteratureNavRequest } from "../LiteratureWorkspace.js";
 import { renderMarkdownHtml } from "../markdown.js";
 import "./standalone.css";
@@ -9,7 +8,6 @@ interface LiteratureServerState {
   previewBase: string;
   name: string;
   version: string;
-  endpoint: string;
   uiUrl: string;
   configPath: string;
   scope: WorkspaceScope;
@@ -58,20 +56,11 @@ async function apiJson<T>(url: string, init?: RequestInit): Promise<T> {
   return data;
 }
 
-const CLIENT_LABELS: Record<string, string> = {
-  codex: "Codex",
-  dsh: "DeepSeek Harness",
-  mcode: "MiniMax Code",
-  antigravity: "Antigravity",
-};
-
 export const LiteratureStandaloneApp: React.FC = () => {
   const [serverState, setServerState] = useState<LiteratureServerState | null>(null);
   const [tab, setTab] = useState<StandaloneTab>("workspace");
   const [wsPopoverOpen, setWsPopoverOpen] = useState(false);
   const [newWsPath, setNewWsPath] = useState("");
-  const [clients, setClients] = useState<LiteratureClientStatus[]>([]);
-  const [clientsLoading, setClientsLoading] = useState(false);
   const [guidance, setGuidance] = useState<PluginGuidanceSnapshot | null>(null);
   const [selectedGuidanceId, setSelectedGuidanceId] = useState<string>("__philosophy__");
   const [guidanceEditing, setGuidanceEditing] = useState(false);
@@ -183,25 +172,12 @@ export const LiteratureStandaloneApp: React.FC = () => {
     }
   }, [showToast]);
 
-  const refreshClients = useCallback(async () => {
-    setClientsLoading(true);
-    try {
-      const res = await apiJson<{ clients: LiteratureClientStatus[] }>("/api/clients");
-      setClients(res.clients);
-    } catch (err) {
-      showToast(err instanceof Error ? err.message : "检查客户端状态失败", "error");
-    } finally {
-      setClientsLoading(false);
-    }
-  }, [showToast]);
-
   useEffect(() => {
     void refreshState();
   }, [refreshState]);
 
   useEffect(() => {
     if (tab === "settings") {
-      void refreshClients();
       void refreshState(true);
     } else if (tab === "guidance" && !guidance) {
       apiJson<PluginGuidanceSnapshot>("/api/bridge/invoke", {
@@ -209,7 +185,7 @@ export const LiteratureStandaloneApp: React.FC = () => {
         body: JSON.stringify({ action: "guidance.getSnapshot" }),
       }).then(setGuidance).catch(() => undefined);
     }
-  }, [tab, guidance, refreshClients, refreshState]);
+  }, [tab, guidance, refreshState]);
 
   const bridge: PluginHostBridge | null = useMemo(() => {
     if (!serverState) return null;
@@ -282,16 +258,6 @@ export const LiteratureStandaloneApp: React.FC = () => {
       showToast("已添加并切换到新工作目录", "success");
     } catch (err) {
       showToast(err instanceof Error ? err.message : "添加目录失败", "error");
-    }
-  };
-
-  const clientAction = async (client: string, op: "unregister") => {
-    try {
-      const updated = await apiJson<LiteratureClientStatus>(`/api/clients/${client}/${op}`, { method: "POST" });
-      setClients(prev => prev.map(item => (item.client === client ? updated : item)));
-      showToast(updated.message, updated.ok ? "success" : "error");
-    } catch (err) {
-      showToast(err instanceof Error ? err.message : "操作失败", "error");
     }
   };
 
@@ -704,33 +670,6 @@ export const LiteratureStandaloneApp: React.FC = () => {
             <div className="literature-settings-grid">
               <section className="literature-panel">
                 <h3>本地命令</h3><p><code>dashbear-literature --help</code></p><p>查看当前工作目录与引导是否可用</p><code>dashbear-literature doctor --json</code><p>{serverState.configPath}</p>
-              </section>
-
-              <section className="literature-panel">
-                <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 4 }}>
-                  <h3>旧版连接清理</h3>
-                  <button type="button" className="db-btn sm" disabled={clientsLoading} onClick={() => void refreshClients()}>
-                    {clientsLoading ? "检查中…" : "重新检查"}
-                  </button>
-                </div>
-                <p className="literature-panel-desc">旧版文献 MCP 已由 CLI 替代。可在这里移除旧连接。</p>
-                {clients.map(item => (
-                  <div key={item.client} className="literature-client-row">
-                    <div>
-                      <div className="literature-client-title">
-                        <span className={`db-dot ${item.ok ? "ok" : item.registered ? "warn" : ""}`} />
-                        <span>{CLIENT_LABELS[item.client] ?? item.client}</span>
-                        <span className={`db-pill ${item.ok ? "green" : item.registered ? "amber" : ""}`}>
-                          {item.ok ? "已接入·可连通" : item.registered ? "已登记·待核验" : "未接入"}
-                        </span>
-                      </div>
-                      <p className="literature-client-msg">{item.message}</p>
-                    </div>
-                    <div style={{ display: "flex", gap: 6, flex: "none" }}>
-                      {item.writable&&<button type="button" className="db-btn sm" onClick={()=>void clientAction(item.client,"unregister")}>移除旧连接</button>}
-                    </div>
-                  </div>
-                ))}
               </section>
 
               <section className="literature-panel">

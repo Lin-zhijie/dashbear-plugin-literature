@@ -1,11 +1,10 @@
+import { createReadStream } from "node:fs";
+import { createHash } from "node:crypto";
 import path from "node:path";
 import fs from "node:fs/promises";
 import { z } from "zod";
-import {
-  normalizeDoi,
-  normalizePmid,
-  parseArxivId,
-} from "../domain/literature.js";
+import { normalizeRawRecord } from "../core/literature-records.js";
+import { normalizeSourceValues, type NormalizeSource } from "../domain/literature.js";
 import { digest, within } from "./storage.js";
 import { defaultLiteratureConfigPath } from "../standalone/config.js";
 import { atomic, readOptional } from "./storage.js";
@@ -29,6 +28,14 @@ export const itemSchema = z.object({
   field_sources: z.record(z.string(), z.unknown()).optional(),
   sourcePlatforms: z.array(z.string()).nullish(),
   publicationType: z.string().nullish(),
+  // 规范化书目中的失败回执也能用于只读推导，不持久化 gap。
+  download_status: z.string().nullish(),
+  download_error: z.string().nullish(),
+  download_error_code: z.string().nullish(),
+  retry_after: z.string().nullish(),
+  full_text_status: z.string().nullish(),
+  paper_identity_status: z.string().nullish(),
+  http_status: z.number().nullish(),
   openAccessStatus: z.string().nullish(),
   abstract: z.string().nullish(),
   related: z.array(z.string()).optional(),
@@ -40,29 +47,46 @@ export interface Source {
   label?: string;
   error?: string;
 }
+/** 仅识别来源特征，不把已有规范书目或带 arxivId 的人工标注当作 Atom 原文。 */
+function detectSource(r: Record<string, unknown>): NormalizeSource {
+  if (normalizeSourceValues.some(s => s === r.source)) return r.source as NormalizeSource;
+  if (r.authorships || r.primary_location) return "openalex";
+  if (r.paperId || r.externalIds) return "semanticscholar";
+  if (r.DOI || r["container-title"] || Array.isArray(r.title)) return "crossref";
+  if (r.journal_ref || r.journalRef || r.published ||
+      (r.arxiv_id && (r.updated || (r.summary && !r.field_sources && !r.schemaVersion && !r.source_platforms)))) return "arxiv";
+  if (r.pmid && (r.pubDate || r.journal)) return "pubmed";
+  return "generic";
+}
+
 export function normalizeItem(raw: unknown) {
-  const r = z.record(z.string(), z.unknown()).parse(raw);
-  const value = itemSchema.parse({
-    ...r,
-    arxivId: r.arxivId ?? r.arxiv_id ?? r.arxiv_base_id,
-    pmid: r.pmid ?? r.pubmed_id,
-    sourcePlatforms: r.sourcePlatforms ?? r.source_platforms,
-    publicationType: r.publicationType ?? r.publication_type,
-    openAccessStatus: r.openAccessStatus ?? r.open_access_status,
-    url: r.url ?? r.pdf_url ?? r.sourceUrl,
-  });
-  const doi = normalizeDoi(value.doi ?? value.url);
-  const pmid = normalizePmid(value.pmid);
-  const arxivId = parseArxivId(value.arxivId ?? value.url)?.normalized ?? null;
-  if (
-    (value.doi && !doi) ||
-    (value.arxivId && !arxivId) ||
-    (value.pmid && !pmid)
-  )
+  const input = z.record(z.string(), z.unknown()).parse(raw);
+  const r = input.record && input.source
+    ? { ...z.record(z.string(), z.unknown()).parse(input.record), source: input.source } : input;
+  const source = detectSource(r);
+  const rawUrl = r.url ?? r.pdf_url ?? r.sourceUrl;
+  const rawId = r.arxivId ?? r.arxiv_id ?? r.arxiv_base_id;
+  const { record: c } = normalizeRawRecord({ source, record: {
+    ...r, arxiv_id: rawId ?? (source === "arxiv" ? r.id : undefined) ?? rawUrl,
+    doi: r.doi ?? r.DOI ?? (source === "generic" ? rawUrl : undefined),
+  } });
+  const { doi, pubmed_id: pmid, arxiv_id: arxivId } = c;
+  if (((r.doi || r.DOI) && !doi) || (rawId && !arxivId) || ((r.pmid || r.pubmed_id) && !pmid))
     throw new Error("请核对 DOI、arXiv 或 PMID");
+  const value = itemSchema.parse({
+    ...r, doi, pmid, arxivId, title: c.title, authors: c.authors,
+    year: r.year ?? c.year, venue: r.venue ?? c.venue,
+    keywords: c.keywords ?? r.keywords, abstract: c.abstract,
+    summary: source === "arxiv" ? undefined : r.summary,
+    field_sources: r.field_sources ?? c.field_sources,
+    sourcePlatforms: r.sourcePlatforms ?? r.source_platforms ?? c.source_platforms,
+    publicationType: r.publicationType ?? r.publication_type ?? c.publication_type,
+    openAccessStatus: r.openAccessStatus ?? r.open_access_status ?? c.open_access_status,
+    url: rawUrl ?? c.pdf_url ?? c.url,
+  });
   if (value.url && !/^https?:\/\//i.test(value.url))
     throw new Error("需要 HTTP(S) 论文地址");
-  return { ...value, title: value.title?.trim() || null, doi, pmid, arxivId };
+  return { ...value, title: c.title, doi: doi ?? null, pmid: pmid ?? null, arxivId: arxivId ?? null };
 }
 export function itemsOf(data: unknown): unknown[] {
   if (Array.isArray(data)) return data;
@@ -213,6 +237,7 @@ export async function rememberSource(file: string, hash: string) {
   };
 }
 export async function resolveReference(material: unknown) {
+  if (process.env.DASHBEAR_EXPERT_PLUGIN) throw Error("请提供本次分配的正文副本");
   const ref = z
     .object({
       rootAlias: z.string(),
@@ -223,7 +248,11 @@ export async function resolveReference(material: unknown) {
   const raw = await readOptional(refFile(ref.rootAlias));
   if (!raw) throw new Error("引用需重新定位");
   const file = await within(JSON.parse(raw), ref.relativePath);
-  if (digest(await fs.readFile(file)) !== ref.sha256)
+  // 扫描外部引用时分块计算摘要，避免并发加载整本 PDF。
+  if (!(await fs.stat(file)).isFile()) throw new Error("外部原件不是普通文件");
+  const hash = createHash("sha256");
+  for await (const chunk of createReadStream(file)) hash.update(chunk);
+  if (hash.digest("hex") !== ref.sha256)
     throw new Error("原件已更改，请核对");
   return file;
 }

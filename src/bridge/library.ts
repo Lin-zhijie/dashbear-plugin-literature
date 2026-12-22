@@ -10,6 +10,7 @@ import type { WorkspaceScope } from "../types/plugin-contract.js";
 import {
   catalog,
   mutateGroup,
+  triage,
   prepareReading,
   recordAt,
   scanLibrary,
@@ -188,6 +189,13 @@ export async function libraryAction(
     };
   }
   invalidate(root);
+  if (action === "library.triage") {
+    try {
+      return await triage(root, [{ key: input.key, depth: input.depth, note: input.note, run: input.run }]);
+    } finally {
+      invalidate(root);
+    }
+  }
   if (action === "library.prepare") {
     try {
       return await prepareReading(

@@ -19,32 +19,47 @@ export interface CreateLiteraturePluginOptions {
 export function createLiteraturePlugin(
   options: CreateLiteraturePluginOptions = {},
 ): DashBearPlugin {
+  function register(server: Parameters<DashBearPlugin["registerMcpTools"]>[0],
+    deps: Parameters<typeof literatureOperations>[0]) {
+    const guide = literatureOperations(deps).get("get_guidance")!;
+    server.registerTool(
+      "literature_get_guidance",
+      {
+        title: guide.title,
+        description: guide.description,
+        inputSchema: guide.schema,
+        annotations: { readOnlyHint: true, openWorldHint: false },
+      },
+      async (input) => {
+        const data = await guide.execute(input);
+        return {
+          content: [{ type: "text", text: JSON.stringify(data) }],
+          structuredContent: data,
+        };
+      },
+    );
+  }
+
   return {
     manifest: options.manifest ?? LITERATURE_MANIFEST,
+    getExpertGuidanceSnapshot() {
+      return new LiteratureGuidanceProvider({ expert: true }).snapshot();
+    },
+    registerExpertTools(server) {
+      register(server, {
+        caller: { id: "reader", kind: "local", allowedRoots: [] },
+        mode: "embedded",
+        traceSink: { async write() {} },
+        service: new LiteratureService({ mode: "embedded", expert: true }),
+      });
+    },
     registerMcpTools(server, context, caller) {
-      // Only the embedded bootstrap is exposed to the host.
-      const guide = literatureOperations({
+      register(server, {
         caller,
         mode: context.mode,
         traceSink: context.traceSink,
         service: new LiteratureService({ mode: context.mode }),
-      }).get("get_guidance")!;
-      server.registerTool(
-        "literature_get_guidance",
-        {
-          title: guide.title,
-          description: guide.description,
-          inputSchema: guide.schema,
-          annotations: { readOnlyHint: true, openWorldHint: false },
-        },
-        async (input) => {
-          const data = await guide.execute(input);
-          return {
-            content: [{ type: "text", text: JSON.stringify(data) }],
-            structuredContent: data,
-          };
-        },
-      );
+      });
     },
     async getGuidanceSnapshot(mode: PluginMode = "embedded") {
       return new LiteratureGuidanceProvider().snapshot(mode);
