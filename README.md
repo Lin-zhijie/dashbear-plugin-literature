@@ -16,7 +16,11 @@
 
 ## 作为 DashBear 插件使用
 
-安装脚本支持 **Windows 和 Linux**。推荐使用 Node.js 24 和 npm。首次安装需要联网下载依赖。
+安装时可在含官方插件包的 DashBear 发行版中选中「文献台」。已有预编译包也可以按[预编译版指南](docs/RELEASE.md)离线安装或独立运行。
+
+### 从源码安装
+
+源码安装脚本支持 **Windows 和 Linux**。推荐使用 Node.js 24 和 npm。首次安装需要联网下载依赖。
 
 1. 按 [DashBear 安装指南](https://github.com/Lin-zhijie/dashbear-research/blob/main/docs/手动安装.md) 启动工作台。已有 DashBear 的用户直接进入下一步。
 2. 下载并解压本仓库，或用 Git 获取源码。将插件放在一个长期保留的位置。
@@ -53,9 +57,9 @@ Windows 也可以依次双击 [install.cmd](install.cmd) 和 [start.cmd](start.c
 
 ### 公共文档组件
 
-从主平台「安装并添加插件」安装时，文献台用主平台提供的 `@dashbear/document-kit` 构建。直接运行独立安装脚本时，文献台使用 `vendor/` 中随附的包，无需下载主平台。两种安装都将阅读和编辑功能打进本地前端。用 `dist-ui/document-kit.json` 可核对来源（`host` 或 `standalone`）和版本。再次安装会按本次安装方式重新构建。
+从主平台「安装并添加插件」选择源码目录时，文献台用主平台提供的 `@dashbear/document-kit` 构建。直接运行独立安装脚本时，文献台使用 `vendor/` 中随附的包，无需下载主平台。两种安装都将阅读和编辑功能打进本地前端。用 `dist-ui/document-kit.json` 可核对来源（`host` 或 `standalone`）和版本。选择官方预编译包时直接加载发行时构建的界面。
 
-维护者修改共享组件时，在主平台更新包版本，再从文献台目录执行 `npm run sync:document-kit -- ../dashbear-research`（参数可换为主平台根目录）。一起提交随附包、依赖清单和锁文件。跨兼容版本升级时同步检查 Vite 配置和调用端。分别验证主平台安装和独立安装，确认报告、精读和笔记使用相同的阅读和编辑行为。
+维护者修改共享组件时，在主平台更新包版本，再从文献台目录执行 `npm run sync:document-kit -- ../../dashbear-research`（参数可换为主平台根目录）。一起提交随附包、依赖清单和锁文件。跨兼容版本升级时同步检查 Vite 配置和调用端。分别验证主平台安装和独立安装，确认报告、精读和笔记使用相同的阅读和编辑行为。
 
 ## 按研究问题设计检索策略
 
@@ -77,7 +81,7 @@ Windows 也可以依次双击 [install.cmd](install.cmd) 和 [start.cmd](start.c
 
 1. 在有访问权限的网络下打开 **＋ 收录论文 → 在线收录**。粘贴 DOI、arXiv 编号、PMID 或原文链接，每行一篇。
 2. 点击 **预览查重**，确认哪些论文需要新增、哪些已有记录可以复用，再执行收录。文献台会尝试解析原文页、寻找 PDF 并下载。默认直连，浏览器下载引擎可处理需要点击下载按钮的页面。
-3. 查看逐篇结果。文献台会结合可用的标识、标题和作者信息核对下载内容。身份不符或证据不足的候选文件放在 `literature/qa-failed/`，便于人工检查，已有正文不会被覆盖。
+3. 查看逐篇结果。文献台会结合可用的标识、标题和作者信息核对下载内容。身份冲突时丢弃 PDF，依据不足时将候选放入 `literature/review/`，在清单中标为待复核。可用 `library check --root . --out gaps.json` 导出缺口，合法取得原件后用 `library attach KEY --root . --from paper.pdf` 绑定。已有正文不会被覆盖。
 4. 点击 **待下载论文**，按组或轮次查看剩余条目。需要登录或人工验证时，从原文链接前往来源网站，完成授权后导入 PDF。刷新清单即可查看剩余数量。
 
 学校订阅范围、网络出口和网站验证方式都会影响下载结果。文献台不会绕过验证码或付费墙。自动收录使用独立的临时浏览器环境，日常浏览器里的登录状态不会自动带入。详见[下载环境与代理](docs/CLI.md#下载环境与代理)和[出版平台样本记录](guidance/platform-observations.md)。
@@ -102,7 +106,7 @@ Windows 也可以依次双击 [install.cmd](install.cmd) 和 [start.cmd](start.c
 
 PDF 可以直接放入 `literature/papers/` 或任意层级的子文件夹。点击刷新即可浏览。首次点击 **AI 精读** 或 **人类笔记** 时，散放的 PDF 会在原位置旁建独立目录，整理为 `paper.pdf` 并生成 `record.json`。
 
-**精读一篇论文。** 让 AI 通读正文，按[精读指南](guidance/corpus-practice.md)梳理研究动机、方法、实验条件、关键数据、对照基线、局限和待查问题。打开论文后点击 **PDF 对照**，就能逐项核对原文图表。只读过摘要的论文保留简短介绍，完整精读报告单独写入 `report-ai.md`。你在界面中编辑的 `report-human.md` 留给自己，指引要求 AI 只读。
+**先分诊，再精读。** 在论文详情页选择阅读深度并保存说明，也可用 [library triage](docs/CLI.md) 记录。背景速览和偏题论文只留一句话定位。仅对核心论文通读正文，按[精读指南](guidance/workflow-paper-deep-read.md)梳理研究动机、方法、实验条件、关键数据、对照基线、局限和待查问题。打开论文后点击 **PDF 对照**，就能逐项核对原文图表。只读过摘要的论文保留简短介绍，完整精读报告单独写入 `report-ai.md`。你在界面中编辑的 `report-human.md` 留给自己，指引要求 AI 只读。
 
 **生成一份报告。** 让 AI 综合多篇论文，按可比的条件制作路线对照表，列出分歧、证据不足之处和下一轮该找的资料。报告保存为 `literature/briefings/*.md`。也可以点击 **报告 → 新建报告** 手动起草或修改。外部新增或移除报告后，点击「刷新」更新数量和列表。
 
@@ -113,6 +117,8 @@ PDF 可以直接放入 `literature/papers/` 或任意层级的子文件夹。点
 ## 让 AI 接手
 
 在 DashBear [接入 AI 客户端](https://github.com/Lin-zhijie/dashbear-research/blob/main/docs/管理台.md#ai-客户端接入)后，可以把下面的任务直接发到课题会话。独立使用时，能在本机运行命令的 AI 也可以通过 `dashbear-literature` 访问文献库。检索策略、工具和管理界面由文献台提供，精读与简报生成由你使用的 AI 客户端完成。
+
+在 DashBear 内，文献专家从首次会话起就能直接使用本课题的 `literature/`。会话命令默认选择当前课题，无需传 `--root`。检索草稿可放在会话私有目录，关联 Run 后可在其中存放过程证据。
 
 **第一轮调研**
 
@@ -133,6 +139,7 @@ dashbear-literature library list --root . --round 2 --pending-downloads --json
 | 项目目录下的路径 | 内容 |
 | --- | --- |
 | `literature/papers/[分组目录/]<论文键>/` | 书目与核验记录 `record.json`、可选的 `paper.pdf`、AI 报告和人工笔记 |
+| `literature/review/` | 身份未确认的下载候选，由书目回执记录相对位置，未计入正文 |
 | `literature/groups.json` | 额外分组关联、别名与智能规则 |
 | `literature/briefings/` | 跨论文的领域简报 |
 | `literature/README.md` | 可从文献库重新生成的索引 |
@@ -143,3 +150,9 @@ dashbear-literature library list --root . --round 2 --pending-downloads --json
 
 - [命令行指南](docs/CLI.md) · [故障排查与开发](docs/CLI.md#故障排查与开发)
 - [DashBear Research](https://github.com/Lin-zhijie/dashbear-research) · [插件接入说明](https://github.com/Lin-zhijie/dashbear-research/blob/main/docs/插件CLI.md)
+
+## 构建预编译发行包
+
+维护者在干净检出中运行 `npm ci`、`npm test` 和 `npm run test:release`。最后一条命令在临时目录构建两次，比较完整字节，并验证嵌入加载、独立服务、命令安装与路径迁移、同名命令保护和篡改检测。测试需要 Node.js 24、npm 和系统 tar。
+
+运行 `npm run pack:release` 生成 `release/dashbear-plugin-literature-<版本>.tar.gz`，也可以用 `npm run pack:release -- <输出目录>` 指定目录。构建以锁文件中的共享组件为准，清除 `DASHBEAR_HOST_PACKAGES` 后执行。将发行包与脚本输出的版本、SHA-256 成对交给主平台的发行流程。源代码安装继续支持由宿主提供公共组件。

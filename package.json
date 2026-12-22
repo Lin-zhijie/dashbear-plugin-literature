@@ -29,6 +29,8 @@
     "dev": "tsx src/standalone/cli.ts",
     "lit": "tsx src/cli/main.ts",
     "test": "node --import tsx --test tests/*.test.mjs",
+    "pack:release": "node scripts/pack-release.mjs",
+    "test:release": "node --test tests/release.integration.mjs",
     "pack:cli": "node scripts/pack-cli.mjs",
     "install:cli": "node scripts/install-cli.mjs",
     "remove:cli": "node scripts/install-cli.mjs --remove",
