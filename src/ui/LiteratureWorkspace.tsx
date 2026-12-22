@@ -970,7 +970,7 @@ export const LiteratureWorkspace: React.FC<LiteratureWorkspaceProps> = ({
                           <span className={`db-pill ${entry.files.pdf ? "green" : ""}`} title={entry.facts.checkedAt ?? undefined}>
                             {entry.files.pdf ? "PDF" : entry.reference ? "外部引用" : pendingLabel(entry)}
                           </span>
-                          {pendingOnly && externalPaperUrl(entry) && (
+                          {externalPaperUrl(entry) && (
                             <button type="button" className="db-btn sm" onClick={event => {
                               event.stopPropagation();
                               void bridge.openExternalUrl(externalPaperUrl(entry)!);
