@@ -273,7 +273,20 @@ export function pageContextSignature(context: LiteraturePageContext | null): str
   ]);
 }
 
+export function literatureObjectLink(context: LiteraturePageContext, page?: number | null): string {
+  const kind = context.key.startsWith("literature:briefing:") ? "briefing" : "paper";
+  const params = new URLSearchParams();
+  if (context.path && /\.(?:md|json|pdf)$/i.test(context.path)) params.set("path", context.path);
+  if (kind === "paper" && page && Number.isSafeInteger(page) && page > 0) params.set("page", String(page));
+  return `dashbear://plugin/literature/${kind}/${encodeURIComponent(context.key)}${params.size ? "?" + params : ""}`;
+}
+
+export type LiteratureOpenResult = { requestId: string } & ({ ok: true; key: string } | { ok: false; error: string });
+
 export interface LiteratureOpenObjectPayload {
+  requestId?: string;
+  kind?: string;
+  page?: number;
   path?: string;
   key?: string;
 }
@@ -318,7 +331,12 @@ export function literatureOpenObjectPathKind(path: string): "paper" | "briefing"
 export function classifyLiteratureOpenObjectRequest(
   request: LiteratureOpenObjectPayload,
 ): LiteratureOpenObjectClassification {
+  if ((request.path !== undefined && typeof request.path !== "string")
+    || (request.key !== undefined && typeof request.key !== "string")
+    || (request.kind !== undefined && !["paper", "briefing", "material"].includes(request.kind))
+    || (request.page !== undefined && (!Number.isSafeInteger(request.page) || request.page < 1))) return { kind: "invalid" };
   const rawPath = request.path?.trim();
+  if (request.path !== undefined && !rawPath) return { kind: "invalid" };
   if (rawPath) {
     const path = normalizeLiteratureObjectPath(rawPath);
     if (!path) return { kind: "invalid" };
@@ -327,6 +345,7 @@ export function classifyLiteratureOpenObjectRequest(
   }
   const key = request.key?.trim();
   if (!key) return { kind: "empty" };
+  if (request.kind === "paper" || request.kind === "briefing") return { kind: request.kind, key };
   if (key.startsWith("literature:paper:")) return { kind: "paper", key };
   if (key.startsWith("literature:briefing:")) return { kind: "briefing", key };
   return { kind: "unknown-key", key };
@@ -373,7 +392,39 @@ function paperMaterialDocTabForPath(entry: LiteratureCorpusEntry, path: string):
   return undefined;
 }
 
+export function targetContextKey(target: LiteratureOpenObjectTarget): string {
+  return target.kind === "paper" ? `literature:paper:${target.paperKey}` : `literature:briefing:${target.slug}`;
+}
+
 export function resolveLiteratureOpenObject(
+  request: LiteratureOpenObjectPayload,
+  entries: readonly LiteratureCorpusEntry[],
+  briefings: readonly LiteratureBriefingEntry[] | null,
+): LiteratureOpenObjectTarget | null {
+  const classification = classifyLiteratureOpenObjectRequest(request);
+  if (classification.kind === "invalid" || classification.kind === "empty") return null;
+  const { key, kind, page } = request;
+  const query = key && (kind === "paper" || kind === "briefing") && !key.startsWith("literature:")
+    ? { ...request, key: `literature:${kind}:${key}` } : request;
+  const target = lookupLiteratureObject(query, entries, briefings);
+  // Legacy path-only messages used to allow arbitrary files under a paper's directory.
+  if (!target || (!request.requestId && !kind && page === undefined)) return target;
+  if (kind && kind !== "material" && kind !== target.kind) return null;
+  const id = target.kind === "paper" ? target.paperKey : target.slug;
+  if (key !== undefined && key !== id && key !== targetContextKey(target)) return null;
+  if (target.kind === "briefing") {
+    return page === undefined && briefings?.filter(item => item.slug === id).length === 1 ? target : null;
+  }
+  const matches = entries.filter(entry => entry.key === id);
+  const entry = matches[0];
+  if (!entry || matches.length !== 1) return null;
+  if (page !== undefined && (target.docTab !== "pdf" || !entry.files.pdf)) return null;
+  const path = classification.path;
+  if (path && path !== normalizeRelativePath(entry.directory) && path !== paperPageContextPath(entry, target.docTab)) return null;
+  return target;
+}
+
+function lookupLiteratureObject(
   request: LiteratureOpenObjectPayload,
   entries: readonly LiteratureCorpusEntry[],
   briefings: readonly LiteratureBriefingEntry[] | null,

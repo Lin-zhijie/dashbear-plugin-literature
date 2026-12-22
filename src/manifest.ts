@@ -22,6 +22,11 @@ export const LITERATURE_MANIFEST: PluginManifest = {
     distDir: "./dist-ui",
     entryHtml: "index.html",
     embedQuery: "?mode=embedded",
+    links: [
+      { kind: "paper", label: "论文", extensions: [".pdf"] },
+      { kind: "briefing", label: "领域简报" },
+      { kind: "material", label: "文献材料", extensions: [".md"] },
+    ],
   },
   standalone: {
     label: "文献台独立小核",

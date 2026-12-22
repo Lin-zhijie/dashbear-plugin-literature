@@ -1,6 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
+  literatureObjectLink,
+  targetContextKey,
   buildBriefingPageContext,
   buildPaperPageContext,
   classifyLiteratureOpenObjectRequest,
@@ -332,6 +334,28 @@ test("selector follows the visible view and signatures suppress unchanged contex
   assert.notEqual(pageContextSignature(briefingContext), briefingSectionSignature);
   assert.equal(pageContextSignature(null), "null");
   assert.notEqual(pageContextSignature(null), baseSignature);
+});
+
+test("typed links round-trip the reported key and reject missing or contradictory materials", () => {
+  const paper = paperEntry();
+  const brief = briefingEntry({ slug: paper.key });
+  const context = buildPaperPageContext(paper, {}, { docTab: "pdf" });
+  const link = new URL(literatureObjectLink(context, 3));
+  const request = { requestId: "go", kind: "paper", key: decodeURIComponent(link.pathname.split("/").at(-1)),
+    page: Number(link.searchParams.get("page")), path: link.searchParams.get("path") };
+  assert.equal(request.page, 3);
+  assert.equal(targetContextKey(resolveLiteratureOpenObject(request, [paper], [brief])), context.key);
+  assert.equal(resolveLiteratureOpenObject({ kind: "paper", key: paper.key }, [paper], [brief]).kind, "paper");
+  assert.equal(resolveLiteratureOpenObject({ kind: "briefing", key: paper.key }, [paper], [brief]).kind, "briefing");
+  for (const patch of [
+    { kind: "unsupported" }, { kind: "briefing" }, { key: "missing" },
+    { path: paper.directory + "/missing.pdf" }, { page: 0 }, { page: 2.5 }, { page: "3" },
+    { path: paper.directory + "/report-ai.md" }, { path: brief.relativePath },
+  ]) assert.equal(resolveLiteratureOpenObject({ ...request, ...patch }, [paper], [brief]), null);
+  assert.equal(resolveLiteratureOpenObject({ kind: "material", path: brief.relativePath }, [], [brief]).kind, "briefing");
+  assert.equal(resolveLiteratureOpenObject({ kind: "material", path: paper.directory + "/report-ai.md" }, [paper], []).docTab, "ai");
+  assert.equal(resolveLiteratureOpenObject({ kind: "material", path: paper.directory + "/report-ai.md" },
+    [paperEntry({ files: { aiReport: false } })], []), null);
 });
 
 test("open-object paths are normalized safely and reject traversal or foreign roots", () => {

@@ -3,7 +3,20 @@
 .literature-embedded-root { height: 100vh; min-height: 0; }
 @media (max-width: 940px) {
   .literature-embedded-root .literature-toolbar { flex-wrap: wrap; gap: 6px; }
-  .literature-embedded-root .literature-toolbar-actions { flex-wrap: wrap; }
+  .literature-embedded-root .literature-toolbar-actions,
+  .literature-embedded-root .literature-reader-tabs,
+  .literature-embedded-root .literature-reader-tabs > div { flex-wrap: wrap; }
+  .literature-embedded-root .literature-briefings-wrap { grid-template-columns: 180px minmax(0, 1fr); }
+  .literature-embedded-root .literature-reader-head { max-height: 28vh; overflow: auto; }
+}
+@media (max-width: 680px) {
+  .literature-embedded-root .literature-title { display: none; }
+  .literature-embedded-root .literature-filter-bar { max-height: 16vh; overflow: auto; padding: 6px 10px; }
+  .literature-embedded-root :is(.literature-briefings-wrap, .literature-browse-wrap:not(.collapsed)) {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr) minmax(0, 4fr);
+    padding: 6px 10px;
+  }
 }
 
 .literature-root {

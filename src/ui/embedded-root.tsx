@@ -15,6 +15,7 @@ import {
 import {
   pageContextSignature,
   type LiteratureOpenObjectRequest,
+  type LiteratureOpenResult,
   type LiteraturePageContext,
 } from "./page-context.js";
 import { LiteratureWorkspace, type LiteratureViewState, type LiteratureNavLocation, type LiteratureNavRequest, type LiteratureViewTab } from "./LiteratureWorkspace.js";
@@ -73,6 +74,7 @@ export const LiteratureEmbeddedRoot: React.FC = () => {
     });
 
     const offNavApply = bridge.on("nav-apply", payload => {
+      setOpenObjectRequest(null);
       const state = payload.state ?? {};
       setNavRequest({
         seq: payload.seq,
@@ -87,14 +89,8 @@ export const LiteratureEmbeddedRoot: React.FC = () => {
     });
 
     const offOpenObject = bridge.on("open-object", payload => {
-      const path = typeof payload.path === "string" ? payload.path.trim() : "";
-      const key = typeof payload.key === "string" ? payload.key.trim() : "";
-      if (!path && !key) return;
-      setOpenObjectRequest({
-        seq: ++openObjectSeqRef.current,
-        ...(path ? { path } : {}),
-        ...(key ? { key } : {}),
-      });
+      if (!bridge.initialized) return;
+      setOpenObjectRequest({ ...payload, seq: ++openObjectSeqRef.current });
     });
 
     return () => {
@@ -174,6 +170,10 @@ export const LiteratureEmbeddedRoot: React.FC = () => {
     bridge.emit("state-snapshot", { state });
   }, [bridge]);
 
+  const reportOpenResult = useCallback((result: LiteratureOpenResult) => {
+    bridge.emit("open-object-result", result);
+  }, [bridge]);
+
   const reportPageContext = useCallback((context: LiteraturePageContext | null) => {
     const signature = `${bridge.scope.scopeId}\u0000${pageContextSignature(context)}`;
     if (lastPageContextRef.current === signature) return;
@@ -198,6 +198,7 @@ export const LiteratureEmbeddedRoot: React.FC = () => {
         onStateChange={snapshot}
         onPageContextChange={reportPageContext}
         openObjectRequest={openObjectRequest}
+        onOpenResult={reportOpenResult}
         navigationRequest={navRequest}
         onNavigate={handleNavigate}
         refreshToken={refreshToken}

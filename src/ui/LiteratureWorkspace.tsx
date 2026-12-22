@@ -4,7 +4,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import type { PluginHostBridge } from "../types/plugin-contract.js";
 import type { LiteratureBriefingEntry, LiteratureBriefingsScan } from "../core/literature-briefings.js";
 import type { LiteratureCorpusEntry, LiteratureCorpusScan } from "../domain/literature-corpus.js";
-import { MarkdownEditor, MarkdownReader, PdfReader, resolveDocumentPath } from "@dashbear/document-kit";
+import { clickedMarkdownHref, MarkdownEditor, MarkdownReader, PdfReader, resolveDocumentPath } from "@dashbear/document-kit";
 import { documentPath, literatureImages } from "./documents.js";
 import "./literature.css";
 import { LibraryPanel } from "./LibraryPanel.js";
@@ -16,7 +16,9 @@ import {
   resolveLiteratureOpenObject,
   selectLiteraturePageContext,
   type LiteratureBriefingPageView,
-  type LiteratureOpenObjectPayload,
+  literatureObjectLink,
+  targetContextKey,
+  type LiteratureOpenResult,
   type LiteratureOpenObjectRequest,
   type LiteratureOpenObjectTarget,
   type LiteraturePageContext,
@@ -213,6 +215,7 @@ export interface LiteratureWorkspaceProps {
   onStateChange?: (state: LiteratureViewState) => void;
   onPageContextChange?: (context: LiteraturePageContext | null) => void;
   openObjectRequest?: LiteratureOpenObjectRequest | null;
+  onOpenResult?: (result: LiteratureOpenResult) => void;
   navigationRequest?: LiteratureNavRequest | null;
   onNavigate?: (location: LiteratureNavLocation, mode: "push" | "replace") => void;
   refreshToken?: number;
@@ -225,6 +228,7 @@ export const LiteratureWorkspace: React.FC<LiteratureWorkspaceProps> = ({
   onStateChange,
   onPageContextChange,
   openObjectRequest,
+  onOpenResult,
   navigationRequest,
   onNavigate,
   refreshToken = 0,
@@ -259,6 +263,9 @@ export const LiteratureWorkspace: React.FC<LiteratureWorkspaceProps> = ({
   const [reports, setReports] = useState<ReportIndex | null>(null);
   const [reportError, setReportError] = useState<string | null>(null);
   const [handledOpenSeq, setHandledOpenSeq] = useState(0);
+  const [opening, setOpening] = useState<{ seq: number; requestId: string; key: string; page?: number }>();
+  const [pdfJump, setPdfJump] = useState<{ seq: number; key: string; page: number }>();
+  const [pdfError, setPdfError] = useState<{ seq: number; message: string }>();
   const reportsOpen = viewState.view === "briefings";
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -359,6 +366,13 @@ export const LiteratureWorkspace: React.FC<LiteratureWorkspaceProps> = ({
   }, [onStateChange]);
 
   const navigateState = useCallback((patch: Partial<LiteratureViewState>) => {
+    if (openObjectRequest) {
+      setHandledOpenSeq(openObjectRequest.seq);
+      if (openObjectRequest.requestId && (opening?.seq === openObjectRequest.seq || openObjectRequest.seq > handledOpenSeq))
+        onOpenResult?.({ requestId: openObjectRequest.requestId, ok: false, error: "已取消文献定位" });
+    }
+    setPdfJump(undefined);
+    setOpening(undefined);
     const next = { ...viewStateRef.current, ...patch };
     viewStateRef.current = next;
     setViewState(next);
@@ -371,7 +385,7 @@ export const LiteratureWorkspace: React.FC<LiteratureWorkspaceProps> = ({
       },
       "push",
     );
-  }, [onStateChange, onNavigate]);
+  }, [onStateChange, onNavigate, openObjectRequest, handledOpenSeq, opening, onOpenResult]);
 
   useEffect(() => {
     if (!navigationRequest || navigationRequest.seq === lastNavSeqRef.current) return;
@@ -600,28 +614,29 @@ export const LiteratureWorkspace: React.FC<LiteratureWorkspaceProps> = ({
   // open-object 来自宿主聊天定位：只匹配已知数据，不刷新目录，也不回推 nav-push，避免历史循环。
   useEffect(() => {
     if (!openRequest || !openClassification) return;
-    if (openClassification.kind === "empty" || openClassification.kind === "invalid") {
-      setHandledOpenSeq(openRequest.seq);
-      return;
-    }
     if (openNeedsCatalog || openNeedsBriefingList) return;
-    if (openClassification.kind === "unknown-key" && (scan === null || briefingEntries === null)) {
-      setHandledOpenSeq(openRequest.seq);
+    setHandledOpenSeq(openRequest.seq);
+    const target = resolveLiteratureOpenObject(openRequest, entries, briefingEntries);
+    const blocked = panel || newBriefingOpen || preparing || docSaving;
+    const { requestId, seq, page } = openRequest;
+    if (!target || blocked) {
+      setOpening(undefined);
+      if (requestId) onOpenResult?.({
+        requestId, ok: false,
+        error: blocked ? "请先完成当前编辑，再打开文献" : "无法唯一定位文献，请检查对象标识、文件路径和页码",
+      });
       return;
     }
-    const request: LiteratureOpenObjectPayload = openRequest.path
-      ? { path: openRequest.path }
-      : openRequest.key
-        ? { key: openRequest.key }
-        : {};
-    const target = resolveLiteratureOpenObject(
-      request,
-      entries,
-      briefingEntries,
-    );
-    setHandledOpenSeq(openRequest.seq);
-    if (target) applyOpenObject(target);
-  }, [openRequest, openClassification, openNeedsCatalog, openNeedsBriefingList, entries, briefingEntries, applyOpenObject]);
+    setReadmeOpen(false);
+    if (target.kind !== "paper" || target.paperKey !== pdfJump?.key) setPdfJump(undefined);
+    if (target.kind === "paper" && page !== undefined) {
+      setPdfPage(null);
+      setPdfJump({ seq, key: target.paperKey, page });
+    }
+    if (requestId) setOpening({ seq, requestId, key: targetContextKey(target), ...(page ? { page } : {}) });
+    applyOpenObject(target);
+  }, [openRequest, openClassification, openNeedsCatalog, openNeedsBriefingList, entries, briefingEntries, applyOpenObject,
+    panel, newBriefingOpen, preparing, docSaving, onOpenResult, pdfJump]);
 
   const groupedEntries = useMemo(() => {
     const map = new Map<string, LiteratureCorpusEntry[]>();
@@ -800,13 +815,14 @@ export const LiteratureWorkspace: React.FC<LiteratureWorkspaceProps> = ({
   };
 
   const handleProseClick = (path: string) => (event: React.MouseEvent<HTMLElement>) => {
-    const target = (event.target as HTMLElement | null)?.closest("a");
-    if (!target) return;
-    event.preventDefault();
-    const extUrl = target.getAttribute("data-external-href");
-    if (extUrl) return void bridge.openExternalUrl(extUrl);
-    const rel = target.getAttribute("data-rel-href");
+    const rel = clickedMarkdownHref(event);
     if (!rel) return;
+    if (/^https?:\/\//i.test(rel)) return void bridge.openExternalUrl(rel);
+    if (/^dashbear:\/\//i.test(rel)) {
+      if (bridge.host?.openLink) bridge.host.openLink(rel);
+      else bridge.ui.toast("请在 DashBear 工作台中打开此链接", "info");
+      return;
+    }
     const resolved = resolveDocumentPath(documentPath(path), rel, bridge.scope.workspaceRoot);
     if (!resolved) return bridge.ui.toast("文件不在当前课题内或路径无效", "error");
     const match = briefingEntries?.find(item => documentPath(item.relativePath) === resolved);
@@ -887,14 +903,13 @@ export const LiteratureWorkspace: React.FC<LiteratureWorkspaceProps> = ({
   const pdfContextSource = viewState.view === "browse" && selectedEntry
     ? `${selectedEntry.key}:${pdfPath}`
     : "";
-  const pdfContextSourceRef = useRef("");
-  pdfContextSourceRef.current = pdfContextSource;
+  const jump = viewState.view === "browse" && pdfJump && pdfJump.key === selectedEntry?.key ? pdfJump : undefined;
   const handlePdfPageChange = useCallback((nextPage: number) => {
-    const source = pdfContextSourceRef.current;
+    const source = pdfContextSource;
     if (!source || !Number.isFinite(nextPage) || nextPage < 1) return;
     const page = Math.floor(nextPage);
     setPdfPage(prev => (prev && prev.source === source && prev.page === page ? prev : { source, page }));
-  }, []);
+  }, [pdfContextSource]);
   const pdfPaneVisible = viewState.view === "browse"
     && Boolean(selectedEntry)
     && Boolean(pdfAssetUrl)
@@ -1029,6 +1044,17 @@ export const LiteratureWorkspace: React.FC<LiteratureWorkspaceProps> = ({
     if (!pageContextReady) return;
     pageContextCallbackRef.current?.(pageContext);
   }, [pageContextReady, pageContextKey, onPageContextChange]);
+  useEffect(() => {
+    if (!opening || opening.seq !== openObjectRequest?.seq || !pageContextReady) return;
+    const { requestId, page, key, seq } = opening;
+    const error = pageContext?.key !== key || (page && viewState.docTab !== "pdf")
+      ? "文献定位已取消"
+      : page && pdfError?.seq === seq ? pdfError.message : undefined;
+    if (!error && page && activePdfPage !== page) return;
+    if (error || !pageContext) onOpenResult?.({ requestId, ok: false, error: error || "未找到文献" });
+    else onOpenResult?.({ requestId, ok: true, key: pageContext.key });
+    setOpening(undefined);
+  }, [opening, openObjectRequest, pageContextReady, pageContext, activePdfPage, pdfError, viewState.docTab, onOpenResult]);
   useEffect(() => () => {
     pageContextCallbackRef.current?.(null);
   }, []);
@@ -1072,6 +1098,15 @@ export const LiteratureWorkspace: React.FC<LiteratureWorkspaceProps> = ({
         </div>
 
         <div className="literature-toolbar-actions">
+          {bridge.mode === "embedded" && pageContext && (
+            <button type="button" className="db-btn" onClick={async () => {
+              try {
+                const page = viewState.docTab === "pdf" && selectedEntry?.files.pdf ? activePdfPage : null;
+                await navigator.clipboard.writeText(literatureObjectLink(pageContext, page));
+                bridge.ui.toast("已复制材料链接", "success");
+              } catch { bridge.ui.toast("无法写入剪贴板", "error"); }
+            }}>复制材料链接</button>
+          )}
           <button className="db-btn primary" disabled={!scan} onClick={()=>setPanel("add")}>＋ 收录论文</button>
           {viewState.view!=="briefings" && !sidebar && <button className="db-btn" onClick={()=>setSidebar(true)}>展开分组 {chosen.length||""}</button>}
           {viewState.view === "briefings" && (
@@ -1534,7 +1569,10 @@ export const LiteratureWorkspace: React.FC<LiteratureWorkspaceProps> = ({
                 <div className={`literature-reader-body ${viewState.splitPdf && pdfAssetUrl && viewState.docTab !== "pdf" ? "split-view" : ""}`}>
                   {(viewState.docTab === "pdf" || (viewState.splitPdf && pdfAssetUrl)) && (
                     pdfAssetUrl ? (
-                      <PdfReader path={documentPath(pdfPath)} className="literature-pdf-frame" src={pdfAssetUrl} title={selectedEntry.name || selectedEntry.key} onPageChange={handlePdfPageChange} />
+                      <PdfReader key={`${pdfContextSource}:${jump?.seq ?? 0}`} path={documentPath(pdfPath)}
+                        className="literature-pdf-frame" src={pdfAssetUrl} title={selectedEntry.name || selectedEntry.key}
+                        initialPage={jump?.page} onPageChange={handlePdfPageChange}
+                        onPageError={message => { if (jump) setPdfError({ seq: jump.seq, message }); }} />
                     ) : (
                       <div className="literature-empty">
                         <strong>{selectedEntry.reference?"外部原件需定位或正在核对":"尚未下载 PDF 正文"}</strong>

@@ -84,6 +84,7 @@ export interface PluginUiRegistration {
   entryHtml: string;
   /** 嵌入模式附加的查询串（如 ?mode=embedded） */
   embedQuery?: string;
+  links?: Array<{ kind: string; label: string; extensions?: string[] }>;
 }
 
 export interface PluginStandaloneRegistration {
@@ -227,6 +228,7 @@ export interface PluginHostBridge {
   };
   /** 仅嵌入宿主模式存在的可选渐进增强能力 */
   readonly host?: {
+    openLink?(href: string): void;
     openRun?(runId: string): void;
     openFile?(relativePath: string): void;
   };

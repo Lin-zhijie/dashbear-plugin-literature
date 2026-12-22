@@ -9,7 +9,7 @@
  */
 
 import type { PluginHostBridge, WorkspaceScope } from "../types/plugin-contract.js";
-import type { LiteratureOpenObjectPayload, LiteraturePageContext } from "./page-context.js";
+import type { LiteratureOpenObjectPayload, LiteratureOpenResult, LiteraturePageContext } from "./page-context.js";
 
 export const PLUGIN_BRIDGE_PROTOCOL = "dashbear-plugin-bridge/v1";
 
@@ -35,6 +35,8 @@ export type EmbeddedBridgeEventName = keyof EmbeddedBridgeEventMap;
 
 export interface EmbeddedBridgeEmitEventMap {
   "page-context": LiteraturePageContext | null;
+  "open-object-result": LiteratureOpenResult;
+  "open-link": { href: string };
 }
 
 interface PendingRequest {
@@ -185,6 +187,7 @@ export class PostMessageHostBridge implements PluginHostBridge {
   };
 
   readonly host = {
+    openLink: (href: string) => this.emit("open-link", { href }),
     openFile: (relativePath: string) => {
       void this.request("host.openFile", { relativePath }).catch(error => this.ui.toast(String(error), "error"));
     },
