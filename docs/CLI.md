@@ -153,7 +153,11 @@ dashbear-literature library check --root . --hash
 
 ### 同名程序提示未知命令
 
-同一版本号可能对应两套命令。嵌入模式从 `literature_get_guidance(category="bootstrap")`，独立模式从配套程序的 `guide bootstrap --json` 获取 `cli`。复制 `cli.help` 检查分诊，复制 `cli.doctor` 核对入口。另一个办法是在插件安装目录用 PowerShell 执行 `& '.\dist\cli\dashbear-literature.exe' doctor --json`，Linux 执行 `./dist/cli/dashbear-literature doctor --json`。没有本地二进制时可用 `node dist/cli/main.js doctor --json`。引导优先使用随插件构建且时间不早于脚本的可执行文件，必要时给出编译脚本的绝对调用。缺少产物时 `cli.kind=missing`，不能假设 PATH 同名命令可用。
+同一版本号可能对应两套命令。嵌入模式从 `literature_get_guidance(category="bootstrap")`，独立模式从配套程序的 `guide bootstrap --json` 获取 `cli`。`cli.commands` 列出当前身份可用的全部命令名。首次使用或版本变化时，复制 `cli.help` 查看同版完整目录、选项和示例。按需用该入口的子命令帮助或 `schema` 核对参数。即使版本号相同，PATH 同名程序也可能缺少命令。不要混用两个入口。
+
+桌面专家使用会话绑定的 `DASHBEAR_EXPERT_CLI`，工作区由宿主指定。专家目录与本会话根帮助一致，不提供 `doctor` 和 `library locate`。
+
+在专家会话外，可复制 `cli.doctor` 核对入口。另一个办法是在插件安装目录用 PowerShell 执行 `& '.\dist\cli\dashbear-literature.exe' doctor --json`，Linux 执行 `./dist/cli/dashbear-literature doctor --json`。没有本地二进制时可用 `node dist/cli/main.js doctor --json`。引导优先使用随插件构建且时间不早于脚本的可执行文件，必要时给出编译脚本的绝对调用。缺少产物时 `cli.kind=missing`，不能假设 PATH 同名命令可用。
 
 `guidance.missing` 列出当前程序相对引导缺少的命令，有缺失时退出码为 4。另看 `comparison.status`，它独立于该退出码。比如两份程序同为 0.2.0，`paired.count` 为 38、`system.count` 为 32，`missing` 列出后者缺少的分诊等命令。此时用配套路径替换示例中的命令名，无需改变全局安装。
 

@@ -8,7 +8,8 @@ import path from "node:path";
 import { pairedCli, executable } from "../src/cli/entry.ts";
 import { defaultCli } from "../src/cli/doctor.ts";
 import { queryLiteratureGuidance } from "../src/guidance/literature-guidance.ts";
-import { literatureGuidanceOutputSchema } from "../src/mcp/literature-tools.ts";
+import { literatureGuidanceOutputSchema, literatureOperations } from "../src/mcp/literature-tools.ts";
+import { catalogFor } from "../src/cli/catalog.ts";
 
 async function fixture(t) {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), "cli space '试验-"));
@@ -38,6 +39,9 @@ test("双模 bootstrap 经过 MCP 输出校验后保留配套路径，非入口�
     const guide = await queryLiteratureGuidance({category:"bootstrap"}, mode, {overridePath});
     const parsed = literatureGuidanceOutputSchema.parse({...guide,traceId:"test"});
     assert.deepEqual(parsed.cli, pairedCli());
+    assert.deepEqual(parsed.cli.commands, catalogFor(literatureOperations({})).commands.map(c => c.command));
+    assert.ok(parsed.cli.commands.includes("doctor"));
+    assert.ok(parsed.cli.commands.includes("library locate"));
     const detail = await queryLiteratureGuidance({entryId:"gent_lit_corpus_practice"}, mode, {overridePath});
     assert.equal(detail.cli, undefined);
   }
@@ -70,7 +74,10 @@ test("独立程序只读自检与不同 PATH 场景", {skip: process.env.DASHBEA
   await fs.writeFile(path.join(empty,executable),"untrusted",{mode:0o755});
   assert.equal(doctor(empty, path.dirname(dir)).status, "unverified");
   assert.deepEqual(await fs.readdir(dir).then(files => files.sort()), [executable, "empty"].sort());
-  assert.equal(run(["guide","bootstrap"],dir).cli.path, exe);
+  const { cli } = run(["guide","bootstrap"],dir);
+  assert.equal(cli.path, exe);
+  assert.match(cli.help, / --help --json$/);
+  assert.deepEqual(cli.commands, run(["--help"],dir).catalog.commands.map(c => c.command));
 
   // 在隔离的模拟安装目录放入 Node 本身。它不是文献 CLI，不能把返回值解释成零命令。
   const bin = path.join(dir, ".local", "bin");

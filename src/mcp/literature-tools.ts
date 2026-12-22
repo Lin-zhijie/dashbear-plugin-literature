@@ -623,7 +623,7 @@ export function literatureOperations(dependencies: LiteratureToolDependencies,
     "literature_get_guidance",
     {
       title: "文献台使用哲学与领域经验",
-      description: "文献台独立的四层经验入口：category=\"bootstrap\" 返回文献调研哲学、资产落盘规范、阅读分诊与精简经验目录（entryIndex）；按 entryId 或 category=\"literature_workflow\"（端到端调研/精读 Playbook）/ category=\"academic_search\"（学术检索总包、各学科顶会顶刊子包、精读落盘规范与出版平台观测）读取正文。同一会话内已读且有效时复用。命令见 dashbear-literature --help。",
+      description: "文献台独立的四层经验入口：category=\"bootstrap\" 返回文献调研哲学、资产落盘规范、阅读分诊与精简经验目录（entryIndex）；按 entryId 或 category=\"literature_workflow\"（端到端调研/精读 Playbook）/ category=\"academic_search\"（学术检索总包、各学科顶会顶刊子包、精读落盘规范与出版平台观测）读取正文。同一会话内已读且有效时复用。启动指导的 cli.commands 列出当前身份的全部命令。首次使用或版本变化时按 cli.help 查阅配套目录，勿混用 PATH 同名程序。",
       inputSchema: z.object({
         category: z.string().trim().min(1).max(80).default("bootstrap").describe("bootstrap 读取入口哲学与完整目录；literature_workflow 读取文献调研与精读 Playbook；academic_search 读取学术检索与精读方法正文；all 读取全部启用条目"),
         entryId: z.string().trim().min(1).max(80).optional().describe("按稳定条目 ID 读取单篇经验正文（如 gent_lit_wf_survey、gent_lit_wf_deep_read、gent_lit_master_guide、gent_lit_corpus_practice、gent_lit_dir_cs）"),

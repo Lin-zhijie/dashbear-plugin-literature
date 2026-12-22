@@ -10,6 +10,44 @@ import "./literature.css";
 import { LibraryPanel } from "./LibraryPanel.js";
 import type { Catalog } from "../library/catalog.js";
 import { downloadProgress, isPendingDownload } from "../library/downloads.js";
+import {
+  classifyLiteratureOpenObjectRequest,
+  pageContextSignature,
+  resolveLiteratureOpenObject,
+  selectLiteraturePageContext,
+  type LiteratureBriefingPageView,
+  type LiteratureOpenObjectPayload,
+  type LiteratureOpenObjectRequest,
+  type LiteratureOpenObjectTarget,
+  type LiteraturePageContext,
+  type LiteraturePaperPageView,
+} from "./page-context.js";
+
+function nearestVisibleHeading(scroller: HTMLElement): string | null {
+  const headings = scroller.querySelectorAll<HTMLElement>(
+    "[data-document-path] h1, [data-document-path] h2, [data-document-path] h3, [data-document-path] h4, [data-document-path] h5, [data-document-path] h6",
+  );
+  if (headings.length === 0) return null;
+  const bounds = scroller.getBoundingClientRect();
+  if (bounds.height <= 0) return null;
+  const threshold = bounds.top + Math.min(140, Math.max(48, bounds.height * 0.25));
+  let current: HTMLElement | null = null;
+  for (const heading of headings) {
+    const rect = heading.getBoundingClientRect();
+    if (rect.width === 0 && rect.height === 0) continue;
+    if (rect.top <= threshold) current = heading;
+    else break;
+  }
+  if (!current) {
+    const first = headings[0];
+    if (first) {
+      const rect = first.getBoundingClientRect();
+      if (rect.bottom > bounds.top && rect.top < bounds.bottom) current = first;
+    }
+  }
+  const text = current?.textContent?.replace(/\s+/g, " ").trim();
+  return text ? text.slice(0, 120) : null;
+}
 
 /** 只在详情页明确保存，不根据文件状态或打开标签自动分诊。 */
 function ReadingChoice({ paper, bridge, refresh }: {
@@ -173,6 +211,8 @@ export interface LiteratureWorkspaceProps {
   bridge: PluginHostBridge;
   initialState?: Partial<LiteratureViewState>;
   onStateChange?: (state: LiteratureViewState) => void;
+  onPageContextChange?: (context: LiteraturePageContext | null) => void;
+  openObjectRequest?: LiteratureOpenObjectRequest | null;
   navigationRequest?: LiteratureNavRequest | null;
   onNavigate?: (location: LiteratureNavLocation, mode: "push" | "replace") => void;
   refreshToken?: number;
@@ -183,6 +223,8 @@ export const LiteratureWorkspace: React.FC<LiteratureWorkspaceProps> = ({
   bridge,
   initialState,
   onStateChange,
+  onPageContextChange,
+  openObjectRequest,
   navigationRequest,
   onNavigate,
   refreshToken = 0,
@@ -195,7 +237,18 @@ export const LiteratureWorkspace: React.FC<LiteratureWorkspaceProps> = ({
   const [scan, setScan] = useState<Catalog | null>(null);
   const [panel,setPanel]=useState<"groups"|"add"|null>(null);
   const [chosen,setChosen]=useState<string[]>([]);
-  const [sidebar,setSidebar]=useState(true);
+  // 宿主固定对话后，窄阅读区优先保留论文和列表。用户手动展开或收起后尊重其选择。
+  const [sidebarChoice,setSidebar]=useState<boolean>();
+  const [narrow,setNarrow]=useState(false);
+  useEffect(()=>{
+    if (!onPageContextChange) return;
+    const media=window.matchMedia("(max-width: 940px)");
+    const sync=()=>setNarrow(media.matches);
+    sync();
+    media.addEventListener("change",sync);
+    return ()=>media.removeEventListener("change",sync);
+  },[onPageContextChange]);
+  const sidebar=sidebarChoice ?? !(narrow && viewState.view==="browse");
   const [checked,setChecked]=useState<Set<string>>(new Set());
   const [preparing,setPreparing]=useState(false);
   const [matchAll,setMatchAll]=useState(false);
@@ -205,6 +258,7 @@ export const LiteratureWorkspace: React.FC<LiteratureWorkspaceProps> = ({
   const [briefRefresh,setBriefRefresh]=useState(0);
   const [reports, setReports] = useState<ReportIndex | null>(null);
   const [reportError, setReportError] = useState<string | null>(null);
+  const [handledOpenSeq, setHandledOpenSeq] = useState(0);
   const reportsOpen = viewState.view === "briefings";
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -219,6 +273,8 @@ export const LiteratureWorkspace: React.FC<LiteratureWorkspaceProps> = ({
   const loadImage = useMemo(() => literatureImages(bridge), [bridge, scopeId, refreshToken, briefRefresh]);
   const [docSaving, setDocSaving] = useState(false);
   const [recordData, setRecordData] = useState<{ exists: boolean; raw: string; record: Record<string, unknown> | null } | null>(null);
+  const [pdfPage, setPdfPage] = useState<{ source: string; page: number } | null>(null);
+  const [visibleSection, setVisibleSection] = useState<{ source: string; section: string } | null>(null);
 
   // Active briefing document
   const [briefingContent, setBriefingContent] = useState("");
@@ -353,6 +409,22 @@ export const LiteratureWorkspace: React.FC<LiteratureWorkspaceProps> = ({
     void loadAll(false,false);
     return ()=>{generation.current++;};
   },[scopeId,loadAll]);
+  const entries = scan?.entries ?? [];
+  const briefingEntries = reports && "entries" in reports ? reports.entries : null;
+  const openRequest = openObjectRequest && openObjectRequest.seq > handledOpenSeq ? openObjectRequest : null;
+  const openClassification = openRequest ? classifyLiteratureOpenObjectRequest(openRequest) : null;
+  const openNeedsCatalog = Boolean(
+    openClassification
+    && (openClassification.kind === "paper" || openClassification.kind === "unknown-key")
+    && scan === null
+    && error === null,
+  );
+  const openNeedsBriefingList = Boolean(
+    openClassification
+    && briefingEntries === null
+    && reportError === null
+    && (openClassification.kind === "briefing" || openClassification.kind === "unknown-key"),
+  );
   // 每个工作区和刷新周期只保留一份计数和列表。旧版桥忽略 countOnly 时也能使用完整结果。
   const loadReports = useMemo(() => {
     const pending: { count?: Promise<ReportIndex>; list?: Promise<ReportIndex> } = {};
@@ -373,11 +445,11 @@ export const LiteratureWorkspace: React.FC<LiteratureWorkspaceProps> = ({
   useEffect(() => {
     let alive = true;
     setReportError(null);
-    void loadReports(reportsOpen)
+    void loadReports(reportsOpen || openNeedsBriefingList)
       .then(result => { if (alive) setReports(result); })
       .catch(error => { if (alive) setReportError(String(error)); });
     return () => { alive = false; };
-  }, [loadReports, reportsOpen]);
+  }, [loadReports, reportsOpen, openNeedsBriefingList]);
   const lastRefresh=useRef(refreshToken);
   useEffect(()=>{
     if(refreshToken!==lastRefresh.current) void loadAll(true);
@@ -396,8 +468,6 @@ export const LiteratureWorkspace: React.FC<LiteratureWorkspaceProps> = ({
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, []);
-
-  const entries = scan?.entries ?? [];
 
   const pendingOnly = viewState.artifactFilter === "pendingDownloads";
   const selectMaterial = (artifactFilter: string) => {
@@ -488,6 +558,71 @@ export const LiteratureWorkspace: React.FC<LiteratureWorkspaceProps> = ({
     [entries, filteredEntries, viewState.selectedKey],
   );
 
+  const applyOpenObject = useCallback((target: LiteratureOpenObjectTarget) => {
+    const prev = viewStateRef.current;
+    if (target.kind === "paper") {
+      const visible = filteredEntries.some(entry => entry.key === target.paperKey);
+      if (
+        visible
+        && prev.view === "browse"
+        && prev.selectedKey === target.paperKey
+        && prev.docTab === target.docTab
+      ) return;
+      const next: LiteratureViewState = {
+        ...prev,
+        view: "browse",
+        selectedKey: target.paperKey,
+        docTab: target.docTab,
+        ...(visible ? {} : {
+          search: "",
+          groupFilter: "",
+          categoryFilter: "",
+          roundFilter: "",
+          artifactFilter: "",
+        }),
+      };
+      if (!visible) {
+        setChosen([]);
+        setMatchAll(false);
+      }
+      viewStateRef.current = next;
+      setViewState(next);
+      onStateChange?.(next);
+      return;
+    }
+    if (prev.view === "briefings" && prev.selectedBriefingSlug === target.slug) return;
+    const next: LiteratureViewState = { ...prev, view: "briefings", selectedBriefingSlug: target.slug };
+    viewStateRef.current = next;
+    setViewState(next);
+    onStateChange?.(next);
+  }, [filteredEntries, onStateChange]);
+
+  // open-object 来自宿主聊天定位：只匹配已知数据，不刷新目录，也不回推 nav-push，避免历史循环。
+  useEffect(() => {
+    if (!openRequest || !openClassification) return;
+    if (openClassification.kind === "empty" || openClassification.kind === "invalid") {
+      setHandledOpenSeq(openRequest.seq);
+      return;
+    }
+    if (openNeedsCatalog || openNeedsBriefingList) return;
+    if (openClassification.kind === "unknown-key" && (scan === null || briefingEntries === null)) {
+      setHandledOpenSeq(openRequest.seq);
+      return;
+    }
+    const request: LiteratureOpenObjectPayload = openRequest.path
+      ? { path: openRequest.path }
+      : openRequest.key
+        ? { key: openRequest.key }
+        : {};
+    const target = resolveLiteratureOpenObject(
+      request,
+      entries,
+      briefingEntries,
+    );
+    setHandledOpenSeq(openRequest.seq);
+    if (target) applyOpenObject(target);
+  }, [openRequest, openClassification, openNeedsCatalog, openNeedsBriefingList, entries, briefingEntries, applyOpenObject]);
+
   const groupedEntries = useMemo(() => {
     const map = new Map<string, LiteratureCorpusEntry[]>();
     for (const entry of filteredEntries) {
@@ -575,7 +710,6 @@ export const LiteratureWorkspace: React.FC<LiteratureWorkspaceProps> = ({
   };
 
   // Load selected briefing
-  const briefingEntries = reports && "entries" in reports ? reports.entries : null;
   const reportCount = reports && "count" in reports ? reports.count : briefingEntries?.length;
   const selectedBriefing: LiteratureBriefingEntry | null = useMemo(
     () => briefingEntries?.find(b => b.slug === viewState.selectedBriefingSlug) ?? briefingEntries?.[0] ?? null,
@@ -749,6 +883,155 @@ export const LiteratureWorkspace: React.FC<LiteratureWorkspaceProps> = ({
   const pdfAssetUrl = selectedEntry?.files.pdf
     ? bridge.resolveAssetUrl(pdfPath)
     : externalUrl;
+
+  const pdfContextSource = viewState.view === "browse" && selectedEntry
+    ? `${selectedEntry.key}:${pdfPath}`
+    : "";
+  const pdfContextSourceRef = useRef("");
+  pdfContextSourceRef.current = pdfContextSource;
+  const handlePdfPageChange = useCallback((nextPage: number) => {
+    const source = pdfContextSourceRef.current;
+    if (!source || !Number.isFinite(nextPage) || nextPage < 1) return;
+    const page = Math.floor(nextPage);
+    setPdfPage(prev => (prev && prev.source === source && prev.page === page ? prev : { source, page }));
+  }, []);
+  const pdfPaneVisible = viewState.view === "browse"
+    && Boolean(selectedEntry)
+    && Boolean(pdfAssetUrl)
+    && (viewState.docTab === "pdf" || viewState.splitPdf);
+  const activePdfPage = pdfPaneVisible && pdfPage && pdfPage.source === pdfContextSource
+    ? pdfPage.page
+    : null;
+  const comparingPdf = viewState.view === "browse"
+    && viewState.docTab !== "pdf"
+    && viewState.splitPdf
+    && Boolean(pdfAssetUrl);
+
+  const paperSectionSource = viewState.view === "browse" && selectedEntry
+    ? `paper:${selectedEntry.key}:${viewState.docTab}`
+    : "";
+  const briefingDraft = selectedBriefing ? viewState.drafts[selectedBriefing.relativePath] : undefined;
+  const paperSectionEnabled = Boolean(
+    viewState.view === "browse"
+    && selectedEntry
+    && !selectedEntry.looseFile
+    && (viewState.docTab === "ai" || viewState.docTab === "human")
+    && !docLoading
+    && !docEditMode
+    && !docIsDirty,
+  );
+  const briefingSectionEnabled = Boolean(
+    viewState.view === "briefings"
+    && selectedBriefing
+    && loadedReport === selectedBriefing
+    && !briefingEditMode
+    && !briefingDraft,
+  );
+  const sectionContext = viewState.view === "briefings"
+    ? { source: selectedBriefing ? `briefing:${selectedBriefing.slug}` : "", enabled: briefingSectionEnabled }
+    : { source: paperSectionSource, enabled: paperSectionEnabled };
+  const sectionContextRef = useRef(sectionContext);
+  sectionContextRef.current = sectionContext;
+  useEffect(() => {
+    if (!sectionContext.enabled) {
+      setVisibleSection(prev => (prev === null ? prev : null));
+      return;
+    }
+    let frame = 0;
+    const update = () => {
+      frame = 0;
+      const current = sectionContextRef.current;
+      if (!current.enabled || !current.source) return;
+      const root = document.querySelector<HTMLElement>(".literature-root");
+      const scroller = root?.querySelector<HTMLElement>(
+        current.source.startsWith("briefing:")
+          ? ".literature-briefings-wrap .literature-doc-scroll"
+          : ".literature-reader-body .literature-doc-scroll",
+      );
+      const heading = scroller ? nearestVisibleHeading(scroller) : null;
+      setVisibleSection(prev => {
+        if (!heading) return prev === null ? prev : null;
+        return prev && prev.source === current.source && prev.section === heading
+          ? prev
+          : { source: current.source, section: heading };
+      });
+    };
+    const onScroll = (event: Event) => {
+      const target = event.target;
+      if (!(target instanceof HTMLElement) || !target.classList.contains("literature-doc-scroll")) return;
+      if (!target.closest(".literature-root")) return;
+      if (!frame) frame = requestAnimationFrame(update);
+    };
+    update();
+    document.addEventListener("scroll", onScroll, true);
+    window.addEventListener("resize", onScroll);
+    return () => {
+      if (frame) cancelAnimationFrame(frame);
+      document.removeEventListener("scroll", onScroll, true);
+      window.removeEventListener("resize", onScroll);
+    };
+  }, [
+    sectionContext.source,
+    sectionContext.enabled,
+    docContent,
+    briefingContent,
+    docEditMode,
+    briefingEditMode,
+    loadedReport,
+    split,
+  ]);
+  const activeSection = sectionContext.enabled
+    && visibleSection
+    && visibleSection.source === sectionContext.source
+    ? visibleSection.section
+    : null;
+
+  // 首开或恢复时等目录/简报列表就绪再上报，避免先报错对象或短暂 null。
+  const pageContextReady = !openRequest && (
+    viewState.view === "catalog"
+    || (viewState.view === "browse" && (scan !== null || error !== null))
+    || (viewState.view === "briefings" && (briefingEntries !== null || reportError !== null))
+  );
+  const paperView: LiteraturePaperPageView = {
+    docTab: viewState.docTab,
+    comparingPdf,
+    pdfPage: activePdfPage,
+    section: activeSection,
+  };
+  const briefingView: LiteratureBriefingPageView = { section: activeSection };
+  const pageContext = useMemo(
+    () => (pageContextReady
+      ? selectLiteraturePageContext({
+          view: viewState.view,
+          entry: selectedEntry,
+          briefing: selectedBriefing,
+          drafts: viewState.drafts,
+          paperView,
+          briefingView,
+        })
+      : null),
+    [
+      pageContextReady,
+      viewState.view,
+      selectedEntry,
+      selectedBriefing,
+      viewState.drafts,
+      viewState.docTab,
+      comparingPdf,
+      activePdfPage,
+      activeSection,
+    ],
+  );
+  const pageContextKey = pageContextSignature(pageContext);
+  const pageContextCallbackRef = useRef(onPageContextChange);
+  pageContextCallbackRef.current = onPageContextChange;
+  useEffect(() => {
+    if (!pageContextReady) return;
+    pageContextCallbackRef.current?.(pageContext);
+  }, [pageContextReady, pageContextKey, onPageContextChange]);
+  useEffect(() => () => {
+    pageContextCallbackRef.current?.(null);
+  }, []);
 
   return (
     <div className="literature-root" data-testid="literature-workspace">
@@ -1251,7 +1534,7 @@ export const LiteratureWorkspace: React.FC<LiteratureWorkspaceProps> = ({
                 <div className={`literature-reader-body ${viewState.splitPdf && pdfAssetUrl && viewState.docTab !== "pdf" ? "split-view" : ""}`}>
                   {(viewState.docTab === "pdf" || (viewState.splitPdf && pdfAssetUrl)) && (
                     pdfAssetUrl ? (
-                      <PdfReader path={documentPath(pdfPath)} className="literature-pdf-frame" src={pdfAssetUrl} title={selectedEntry.name || selectedEntry.key} />
+                      <PdfReader path={documentPath(pdfPath)} className="literature-pdf-frame" src={pdfAssetUrl} title={selectedEntry.name || selectedEntry.key} onPageChange={handlePdfPageChange} />
                     ) : (
                       <div className="literature-empty">
                         <strong>{selectedEntry.reference?"外部原件需定位或正在核对":"尚未下载 PDF 正文"}</strong>

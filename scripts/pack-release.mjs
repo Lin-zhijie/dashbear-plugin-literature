@@ -80,6 +80,7 @@ try {
   assert.equal(manifest.expert.instructions, "literature.md");
   put(manifest.expert.icon, readFileSync(manifest.expert.icon));
   copyText(manifest.expert.instructions, manifest.expert.instructions);
+  copyText("page.md", "page.md");
   put("package.json", encode({
     name, version, type, private: true, bin, engines: { node: ">=22.12.0" },
     exports: "./dist/index.js",

@@ -9,6 +9,7 @@
  */
 
 import type { PluginHostBridge, WorkspaceScope } from "../types/plugin-contract.js";
+import type { LiteratureOpenObjectPayload, LiteraturePageContext } from "./page-context.js";
 
 export const PLUGIN_BRIDGE_PROTOCOL = "dashbear-plugin-bridge/v1";
 
@@ -27,9 +28,14 @@ export interface EmbeddedBridgeEventMap {
   refresh: { refreshToken: number };
   scope: { scope: WorkspaceScope; title: string };
   "nav-apply": { seq: number; state: Record<string, unknown> };
+  "open-object": LiteratureOpenObjectPayload;
 }
 
 export type EmbeddedBridgeEventName = keyof EmbeddedBridgeEventMap;
+
+export interface EmbeddedBridgeEmitEventMap {
+  "page-context": LiteraturePageContext | null;
+}
 
 interface PendingRequest {
   resolve: (value: unknown) => void;
@@ -134,6 +140,8 @@ export class PostMessageHostBridge implements PluginHostBridge {
   }
 
   /** 插件 → 宿主：上抛事件。 */
+  emit<K extends keyof EmbeddedBridgeEmitEventMap>(event: K, payload: EmbeddedBridgeEmitEventMap[K]): void;
+  emit(event: string, payload?: unknown): void;
   emit(event: string, payload?: unknown): void {
     this.postToHost({ type: "event", event, payload: payload ?? null });
   }

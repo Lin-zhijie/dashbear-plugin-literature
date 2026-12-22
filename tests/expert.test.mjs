@@ -44,6 +44,13 @@ test("专家资料、预览和工具使用相同的领域指导", async t => {
   const guide = tools({ workspaceRoot: root }).literature_get_guidance;
   const boot = (await guide({ category: "bootstrap" })).structuredContent;
   assert.equal(boot.philosophy, snapshot.philosophy);
+  assert.match(boot.cli.help, /DASHBEAR_EXPERT_CLI" --help --json$/);
+  assert.ok(boot.cli.commands.includes("library triage"));
+  assert.ok(!boot.cli.commands.includes("doctor") && !boot.cli.commands.includes("library locate"));
+  assert.equal(boot.cli.doctor, undefined);
+  const env = { DASHBEAR_EXPERT_CLI: fileURLToPath(new URL("../src/cli/main.ts", import.meta.url)) };
+  assert.deepEqual(JSON.parse(cli(root, ["guide", "bootstrap"], env).text).cli, boot.cli);
+  assert.deepEqual(JSON.parse(cli(root, ["--help"], env).text).catalog.commands.map(c => c.command), boot.cli.commands);
   assert.deepEqual(boot.instructions, snapshot.instructions);
   const all = await guide({ category: "all" });
   assert.doesNotMatch(JSON.stringify({ md, boot, snapshot, all }), retired);
@@ -132,6 +139,9 @@ test("未关联 Run 时直读写课题文献库，私有草稿与多个关联 Ru
   assert.equal(exec([...list, "--out", path.join(resident, "linked/o.json")]).ok, false);
   const boot = exec(["guide", "bootstrap"]);
   assert.match(boot.text, /本课题 literature/);
+  const names = JSON.parse(exec(["--help"]).text).catalog.commands.map(c => c.command);
+  assert.deepEqual(JSON.parse(boot.text).cli.commands, names);
+  assert.ok(!names.includes("doctor") && !names.includes("library locate"));
   assert.doesNotMatch(boot.text, retired);
 });
 

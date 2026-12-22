@@ -4,6 +4,7 @@ import { isSea } from "node:sea";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
 import { quote } from "../application/next.js";
+import { commandNames } from "./catalog.js";
 
 declare const PACKED_GUIDES: Record<string, string> | undefined;
 
@@ -15,6 +16,7 @@ export const cliAccessSchema = z.object({
   bootstrap: z.string().optional(),
   help: z.string().optional(),
   doctor: z.string().optional(),
+  commands: z.array(z.string()),
   hint: z.string(),
 });
 
@@ -26,8 +28,24 @@ function modified(file: string, execute = false) {
   } catch { return undefined; }
 }
 
+function access(prefix: string, expert: boolean) {
+  return {
+    commands: commandNames(expert),
+    bootstrap: prefix + " guide bootstrap --json",
+    help: prefix + " --help --json",
+    hint: "首次使用或版本变化时用 cli.help 查看同版完整目录、选项和示例。按需查子命令 --help 或 schema（如 schema library triage）。示例中的 dashbear-literature 请换成 cli.help 中的配套前缀。PATH 同名程序即使版本号相同也可能缺少命令，勿混用。",
+  };
+}
+
+// 注册 MCP 的进程与执行命令的会话隔离。宿主在后者中绑定插件的 npm bin 入口。
+export function sessionCli(): z.infer<typeof cliAccessSchema> {
+  const windows = process.platform === "win32";
+  const prefix = windows ? 'node "$env:DASHBEAR_EXPERT_CLI"' : 'node "$DASHBEAR_EXPERT_CLI"';
+  return { kind: "node", shell: windows ? "PowerShell" : "sh", ...access(prefix, true) };
+}
+
 /** 只找模块自己的发布目录。SEA 和打包的 CJS 没有真实的 import.meta.url。 */
-export function pairedCli(directory?: string): z.infer<typeof cliAccessSchema> {
+export function pairedCli(directory?: string, expert = false): z.infer<typeof cliAccessSchema> {
   const windows = process.platform === "win32";
   const shell = windows ? "PowerShell" : "sh";
   let file: string | undefined;
@@ -47,12 +65,11 @@ export function pairedCli(directory?: string): z.infer<typeof cliAccessSchema> {
     file = native ? binary : modified(js) !== undefined ? js : undefined;
   }
   if (!file || modified(file, native) === undefined)
-    return { kind: "missing", shell, hint: "未找到可用的配套程序或编译脚本，请检查插件构建产物。未验证 PATH 中的同名命令。" };
+    return { kind: "missing", shell, commands: commandNames(expert), hint: "未找到可用的配套程序或编译脚本，请检查插件构建产物。未验证 PATH 中的同名命令。" };
   const prefix = (windows ? "& " : "") + (native ? "" : quote(process.execPath) + " ") + quote(file);
   return {
     kind: native ? "native" : "node", shell, path: file,
-    bootstrap: prefix + " guide bootstrap --json",
-    help: prefix + " library triage --help", doctor: prefix + " doctor --json",
-    hint: "示例中的 dashbear-literature 请用上述绝对调用前缀。先核对命令表，分组不能代替分诊。",
+    ...access(prefix, expert),
+    ...(!expert && { doctor: prefix + " doctor --json" }),
   };
 }

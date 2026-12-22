@@ -36,7 +36,7 @@ test("可复现的文献台发行包支持离线安装、双模、命令迁移�
   const files = run(work, "tar", "-tzf", archive).trim().split(/\r?\n/);
   assert.deepEqual(files, [...new Set(files)].sort());
   for (const name of files) {
-    assert.match(name, /^(?:literature\.(?:md|png)|README\.md|THIRD_PARTY_NOTICES\.md|(?:dashbear-plugin|package|release)\.json|(?:dist|dist-ui|guidance|licenses)\/[\w./-]+|scripts\/(?:install-cli|setup)\.mjs)$/);
+    assert.match(name, /^(?:literature\.(?:md|png)|page\.md|README\.md|THIRD_PARTY_NOTICES\.md|(?:dashbear-plugin|package|release)\.json|(?:dist|dist-ui|guidance|licenses)\/[\w./-]+|scripts\/(?:install-cli|setup)\.mjs)$/);
     assert.doesNotMatch(name, /(?:^|\/)(?:\.|node_modules|runs\/|src\/|tests\/|literature\/)|\.map$/);
   }
   mkdirSync(dir);
@@ -52,7 +52,7 @@ test("可复现的文献台发行包支持离线安装、双模、命令迁移�
 
   const { createDashBearPlugin } = await import(pathToFileURL(path.join(dir, "dist/dashbear-entry.js")).href);
   const plugin = createDashBearPlugin();
-  for (const asset of [plugin.manifest.expert.icon, plugin.manifest.expert.instructions])
+  for (const asset of [plugin.manifest.expert.icon, plugin.manifest.expert.instructions, "page.md"])
     assert.ok(files.includes(asset));
   assert.equal((await plugin.getExpertGuidanceSnapshot()).entries.length, 9);
   const context = { mode: "embedded", traceSink: { async write() {} } };
@@ -66,17 +66,22 @@ test("可复现的文献台发行包支持离线安装、双模、命令迁移�
     'const plugin = createDashBearPlugin();',
     'let registration;',
     'plugin.registerMcpTools({registerTool(...args){registration=args}}, {mode:"embedded",traceSink:{async write(){}}}, {});',
-    'const bootstrap = (await registration[2]({category:"bootstrap"})).structuredContent;',
+    'const boot = async () => registration[1].outputSchema.parse((await registration[2]({category:"bootstrap"})).structuredContent);',
+    'const bootstrap = await boot();',
+    'plugin.registerExpertTools({registerTool(...args){registration=args}}, {workspaceRoot:process.env.HOME});',
+    'const sessionGuide = await boot();',
     'const running = await startLiteratureStandaloneServer({port:0,defaultWorkspace:process.env.HOME});',
     'try {',
     ' const state = await (await fetch(running.uiUrl+"api/state?view=library")).json();',
     ' const ui = await (await fetch(running.uiUrl)).text();',
-    ' console.log(JSON.stringify({name:registration[0],guides:bootstrap.entryIndex.length,entry:bootstrap.cli.path,version:state.version,ui:ui.includes("id=\\"root\\"")}));',
+    ' console.log(JSON.stringify({name:registration[0],guides:bootstrap.entryIndex.length,entry:bootstrap.cli.path,cli:bootstrap.cli,expert:sessionGuide.cli,version:state.version,ui:ui.includes("id=\\"root\\"")}));',
     '} finally { await running.close(); }',
   ].join("\n")));
   assert.equal(result.name, "literature_get_guidance");
   assert.equal(result.guides, 9);
   assert.equal(result.entry, path.join(dir, "dist/cli/main.js"));
+  assert.deepEqual(result.cli.commands, read(path.join(dir, "dist/cli/catalog.json")).commands.map(c => c.command));
+  assert.match(result.cli.help, /main\.js' --help --json$/);
   assert.equal(result.version, version);
   assert.equal(result.ui, true);
   const session = path.join(work, "会话");
@@ -85,10 +90,13 @@ test("可复现的文献台发行包支持离线安装、双模、命令迁移�
   mkdirSync(topic);
   const expert = (...args) => JSON.parse(execFileSync(process.execPath, [result.entry, ...args, "--json"], {
     cwd: session, encoding: "utf8", windowsHide: true,
-    env: { ...env, DASHBEAR_EXPERT_PLUGIN: "literature", DASHBEAR_EXPERT_ROOT: session,
+    env: { ...env, DASHBEAR_EXPERT_PLUGIN: "literature", DASHBEAR_EXPERT_ROOT: session, DASHBEAR_EXPERT_CLI: result.entry,
       DASHBEAR_EXPERT_TOPIC_ROOT: topic, DASHBEAR_EXPERT_RESIDENT_ROOT: path.join(topic, "literature") },
   }));
-  assert.match(expert("guide", "bootstrap").philosophy, /本课题 literature/);
+  const boot = expert("guide", "bootstrap");
+  assert.match(boot.philosophy, /本课题 literature/);
+  assert.deepEqual(boot.cli, result.expert);
+  assert.deepEqual(boot.cli.commands, expert("--help").catalog.commands.map(c => c.command));
   assert.ok(expert("add", "--title", "Bundled", "--metadata-only").ok);
   assert.equal(expert("library", "list").entries[0].title, "Bundled");
   assert.equal(existsSync(path.join(session, "literature")), false);
@@ -107,7 +115,7 @@ test("可复现的文献台发行包支持离线安装、双模、命令迁移�
   assert.equal(install(dir).status, "installed");
   assert.equal(install(dir).status, "unchanged");
   assert.equal(JSON.parse(launch("--version")).version, version);
-  assert.equal(JSON.parse(launch("guide", "bootstrap", "--json")).cli.path, result.entry);
+  assert.deepEqual(JSON.parse(launch("guide", "bootstrap", "--json")).cli, result.cli);
   const next = path.join(work, "更新目录");
   renameSync(dir, next);
   assert.equal(install(next).status, "installed");

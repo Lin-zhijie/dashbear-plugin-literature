@@ -12,6 +12,4 @@
 
 ## 留下可复查的资料
 
-先用 `literature_get_guidance(category="bootstrap")` 查阅检索与精读方法，已有有效指导时复用。使用会话提供的同版命令。已设置 DASHBEAR_EXPERT_CLI 时，PowerShell 用 `node "$env:DASHBEAR_EXPERT_CLI" --help`，sh 用 `node "$DASHBEAR_EXPERT_CLI" --help`。后续示例中的 dashbear-literature 沿用该入口。命令默认使用当前课题，省略 `--root`。
-
-课题 `literature/` 是你的常驻目录，首次对话即可直接读写。已核验的论文归入 `literature/papers/` 下对应目录，精读写入 `report-ai.md`，人工笔记 `report-human.md` 只读。跨论文简报写入 `literature/briefings/`。草稿放会话私有目录，过程证据可留在关联 Run。交付时附上实际保存位置，标出尚待核验的关键材料。
+精读报告保留关键数字、对照基线和原文位置。跨论文简报按研究问题组织，写明各项证据能支持的最强结论、仍有争议的地方和下一步该补的材料。交付时附上实际保存位置。

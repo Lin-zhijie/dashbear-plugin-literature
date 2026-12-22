@@ -53,7 +53,9 @@ test("includes literature_workflow Playbooks alongside all 7 legacy academic_sea
     assert.ok(["missing","node","native"].includes(guide.cli.kind));
     if (guide.cli.kind !== "missing") {
       assert.ok(path.isAbsolute(guide.cli.path));
-      assert.match(guide.cli.help, /library triage --help$/);
+      assert.match(guide.cli.help, / --help --json$/);
+      assert.doesNotMatch(guide.cli.help, /library triage/);
+      assert.match(guide.cli.hint, /首次使用.*版本变化.*schema.*PATH/);
       assert.match(guide.cli.doctor, /doctor --json$/);
     }
     assert.ok(guide.philosophy.length <= 3000);

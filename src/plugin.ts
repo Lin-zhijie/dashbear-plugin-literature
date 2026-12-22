@@ -28,6 +28,7 @@ export function createLiteraturePlugin(
         title: guide.title,
         description: guide.description,
         inputSchema: guide.schema,
+        outputSchema: guide.output,
         annotations: { readOnlyHint: true, openWorldHint: false },
       },
       async (input) => {

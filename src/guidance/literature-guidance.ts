@@ -1,4 +1,4 @@
-import { pairedCli } from "../cli/entry.js";
+import { pairedCli, sessionCli } from "../cli/entry.js";
 import { randomUUID } from "node:crypto";
 import { existsSync, promises as fs } from "node:fs";
 import path from "node:path";
@@ -485,7 +485,8 @@ export class LiteratureGuidanceProvider {
       const philosophy = store.customPhilosophy ?? builtinPhilosophy;
       return {
         mode: "bootstrap",
-        ...(!this.expert && { cli: pairedCli() }),
+        cli: this.expert && (runtimeMode === "embedded" || process.env.DASHBEAR_EXPERT_CLI)
+          ? sessionCli() : pairedCli(undefined, this.expert),
         plugin: "literature",
         philosophy,
         entryIndex,

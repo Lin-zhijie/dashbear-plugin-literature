@@ -367,9 +367,15 @@ const flagType = (type: unknown) => type === "number" || type === "integer" ? "n
   : type === "boolean" ? "boolean" : type === "array" ? "repeatable" : "string";
 const flagName = (key: string) => "--" + key.replace(/[A-Z]/g, c => "-" + c.toLowerCase());
 
+// 启动指导和根帮助共用同一份可见命令目录。列名称无需构建操作或生成参数 schema。
+export function commandNames(expert = false) {
+  return Object.keys(definitions).filter(name => !expert || !["doctor", "library locate"].includes(name));
+}
+
 export function catalogFor(ops: ReturnType<typeof literatureOperations>, expert = false, direct = false) {
-  const commands = Object.entries(definitions).map(
-    ([command, [title, description, , example]]) => {
+  const commands = commandNames(expert).map(
+    command => {
+      const [title, description, , example] = definitions[command]!;
       const base = command.split(" ")[0]!;
       const usage = direct ? example.replace("--root .", "").trim()
         : expert ? example.replace("--root .", "--root work")
@@ -413,7 +419,7 @@ export function catalogFor(ops: ReturnType<typeof literatureOperations>, expert 
       };
     },
   );
-  return { schemaVersion: 1, commands: expert ? commands.filter(c => !["doctor", "library locate"].includes(c.command)) : commands };
+  return { schemaVersion: 1, commands };
 }
 /** 第一遍保留位置和等号右侧原文；第二遍按命令判定是否取下一个词。 */
 export function parseArgs(argv: string[], ops: Operations, catalog = catalogFor(ops)) {

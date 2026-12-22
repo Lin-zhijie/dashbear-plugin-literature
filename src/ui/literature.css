@@ -1,6 +1,10 @@
 /* 文献台插件 Shared Component Styles — Magpie & Alma Quiet Surface */
 
 .literature-embedded-root { height: 100vh; min-height: 0; }
+@media (max-width: 940px) {
+  .literature-embedded-root .literature-toolbar { flex-wrap: wrap; gap: 6px; }
+  .literature-embedded-root .literature-toolbar-actions { flex-wrap: wrap; }
+}
 
 .literature-root {
   display: flex;

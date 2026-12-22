@@ -6,12 +6,17 @@
  */
 
 import { watchDocumentSelection } from "@dashbear/document-kit";
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   PostMessageHostBridge,
   readEmbeddedInstanceId,
   type EmbeddedBridgeInit,
 } from "./embedded-bridge.js";
+import {
+  pageContextSignature,
+  type LiteratureOpenObjectRequest,
+  type LiteraturePageContext,
+} from "./page-context.js";
 import { LiteratureWorkspace, type LiteratureViewState, type LiteratureNavLocation, type LiteratureNavRequest, type LiteratureViewTab } from "./LiteratureWorkspace.js";
 
 function readQueryFlag(name: string): string | null {
@@ -42,9 +47,13 @@ export const LiteratureEmbeddedRoot: React.FC = () => {
   const [init, setInit] = useState<EmbeddedBridgeInit | null>(null);
   const [refreshToken, setRefreshToken] = useState(0);
   const [navRequest, setNavRequest] = useState<LiteratureNavRequest | null>(null);
+  const [openObjectRequest, setOpenObjectRequest] = useState<LiteratureOpenObjectRequest | null>(null);
+  const openObjectSeqRef = useRef(0);
+  const lastPageContextRef = useRef<string | null>(null);
 
   useEffect(() => {
     const offInit = bridge.onInit(next => {
+      setOpenObjectRequest(null);
       setInit(next);
       applyTheme(next.theme, next.accent);
       setRefreshToken(next.refreshToken);
@@ -59,6 +68,7 @@ export const LiteratureEmbeddedRoot: React.FC = () => {
     });
 
     const offScope = bridge.on("scope", payload => {
+      setOpenObjectRequest(null);
       setInit(prev => (prev ? { ...prev, scope: payload.scope, title: payload.title || prev.title } : prev));
     });
 
@@ -76,12 +86,24 @@ export const LiteratureEmbeddedRoot: React.FC = () => {
       });
     });
 
+    const offOpenObject = bridge.on("open-object", payload => {
+      const path = typeof payload.path === "string" ? payload.path.trim() : "";
+      const key = typeof payload.key === "string" ? payload.key.trim() : "";
+      if (!path && !key) return;
+      setOpenObjectRequest({
+        seq: ++openObjectSeqRef.current,
+        ...(path ? { path } : {}),
+        ...(key ? { key } : {}),
+      });
+    });
+
     return () => {
       offInit();
       offTheme();
       offRefresh();
       offScope();
       offNavApply();
+      offOpenObject();
       bridge.dispose();
     };
   }, [bridge]);
@@ -152,6 +174,13 @@ export const LiteratureEmbeddedRoot: React.FC = () => {
     bridge.emit("state-snapshot", { state });
   }, [bridge]);
 
+  const reportPageContext = useCallback((context: LiteraturePageContext | null) => {
+    const signature = `${bridge.scope.scopeId}\u0000${pageContextSignature(context)}`;
+    if (lastPageContextRef.current === signature) return;
+    lastPageContextRef.current = signature;
+    bridge.emit("page-context", context);
+  }, [bridge]);
+
   if (!init) {
     return (
       <div className="literature-embedded-waiting">
@@ -167,6 +196,8 @@ export const LiteratureEmbeddedRoot: React.FC = () => {
         bridge={bridge}
         initialState={(init.navRequest?.state ?? {}) as Partial<LiteratureViewState>}
         onStateChange={snapshot}
+        onPageContextChange={reportPageContext}
+        openObjectRequest={openObjectRequest}
         navigationRequest={navRequest}
         onNavigate={handleNavigate}
         refreshToken={refreshToken}
