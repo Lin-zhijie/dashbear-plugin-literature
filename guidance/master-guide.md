@@ -19,6 +19,10 @@
 | 取全文 | `download` | 低层命令显式给出 --url 和 --output，长期收录优先用 add |
 | 核验身份 | `verify` | 用独立期望信息核对题名、作者和标识 |
 | 导出引用 | `export` | BibTeX、RIS、NBIB 或 ENW，核对输入与输出条数一致 |
+| 入库与导入 | `add`、`import` | 写入 `literature/papers/`，冲突不覆盖已有 `paper.pdf` |
+| 论文库管理 | `library list/find/show/prepare/attach/triage/annotate/sync/check`（普通模式含 `locate`） | 查缺件、分诊、核验挂接、同步与盘点 |
+| 分组管理 | `group list/suggest/create/update/rename/move/delete/add/relocate/remove` | 管理逻辑分层与批量归位 |
+| 引导与自检 | `guide`、`schema`（普通模式含 `doctor`） | 查精确参数 schema 与版本诊断 |
 
 ## 三、工程与证据底线（不可逾越的 7 条红线）
 

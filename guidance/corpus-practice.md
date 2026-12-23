@@ -6,7 +6,7 @@
 
 用 `dashbear-literature library list --root W` 查库。用 add 收录，import --from PATH --dry-run 预览。--group 指定已有普通组，缺组必须显式加 --create-group。首组决定位置，附加组只保存关联。批量归位可用 group add 结合 --ungrouped、--round 和 --query。
 
-已有书目补原件用 `library attach KEY --from PDF`，外部引用断链用 `library locate KEY --from PDF`。前者在核验通过后托管，后者只重连同摘要原件。查不到全文时用 `library check --out W/gaps.json` 交接已有证据和合法替代线索。
+已有书目补原件用 `library attach KEY --from PDF`（核验通过后托管）；普通模式下外部引用断链可用 `library locate KEY --from PDF` 重连同摘要原件（专家模式禁用 `library locate`，统一使用 `library attach`）。查不到全文时用 `library check --out W/gaps.json` 交接已有证据和合法替代线索。
 
 - **保留的论文**先核验身份，再用收录命令写入分配的文献库。目录为 `literature/papers/[<group>/]<key>/paper.pdf`。
 - **纯试验样本**放在临时目录，避免混进语料统计。

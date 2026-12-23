@@ -411,7 +411,13 @@ async function main(): Promise<Record<string, unknown>> {
           return {
             key: e.key, title: e.name, url: e.keyInfo.url, doi: e.keyInfo.doi,
             materialState: e.materialState, gap: e.gap, attention: attention(e),
-            ...(e.materialState === "brokenReference" ? { nextAction: "原件已移动或摘要变化，用 library locate 按摘要重连。" } : {}),
+            ...(e.materialState === "brokenReference"
+              ? {
+                  nextAction: expert
+                    ? "原件缺失或摘要变化，请用 library attach 核验合法取得的正文。"
+                    : "原件已移动或摘要变化，用 library locate 按摘要重连。",
+                }
+              : {}),
             issues: [...issues], sha256: e.facts.sha256, hashMatches,
             ...(e.reference ? { referenceAvailable: e.materialState !== "brokenReference" } : {}),
           };
