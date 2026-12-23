@@ -1,3 +1,4 @@
+import { useExternalPdf, useSelectedText } from "./selected-material.js";
 import { materialIssues } from "../core/attention.js";
 import { GroupSidebar, ExportControls } from "./CatalogTools.js";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -271,22 +272,15 @@ export const LiteratureWorkspace: React.FC<LiteratureWorkspaceProps> = ({
   const [error, setError] = useState<string | null>(null);
 
   // Active paper document content
-  const [docContent, setDocContent] = useState<string>("");
-  const [docLoading, setDocLoading] = useState(false);
-  const [docEditMode, setDocEditMode] = useState(false);
   const [split, setSplit] = useState(false);
   const splitButton = <button type="button" className="db-btn sm" aria-pressed={split}
     onClick={() => setSplit(value => !value)}>{split ? "仅编辑" : "双栏"}</button>;
   const loadImage = useMemo(() => literatureImages(bridge), [bridge, scopeId, refreshToken, briefRefresh]);
   const [docSaving, setDocSaving] = useState(false);
-  const [recordData, setRecordData] = useState<{ exists: boolean; raw: string; record: Record<string, unknown> | null } | null>(null);
   const [pdfPage, setPdfPage] = useState<{ source: string; page: number } | null>(null);
   const [visibleSection, setVisibleSection] = useState<{ source: string; section: string } | null>(null);
 
   // Active briefing document
-  const [briefingContent, setBriefingContent] = useState("");
-  const [loadedReport, setLoadedReport] = useState<LiteratureBriefingEntry | null>(null);
-  const [briefingEditMode, setBriefingEditMode] = useState(false);
   const [newBriefingOpen, setNewBriefingOpen] = useState(false);
   const [newBriefingSlug, setNewBriefingSlug] = useState("");
   const [newBriefingTitle, setNewBriefingTitle] = useState("");
@@ -667,35 +661,10 @@ export const LiteratureWorkspace: React.FC<LiteratureWorkspaceProps> = ({
     return null;
   }, [selectedEntry, viewState.docTab]);
 
-  useEffect(() => {
-    let alive=true;
-    if (viewState.view!=="browse"||!selectedEntry||selectedEntry.looseFile) {
-      setDocEditMode(false);
-      setDocLoading(false);
-      setDocContent("");
-      setRecordData(null);
-      return;
-    }
-    if (viewState.docTab === "record") {
-      setDocLoading(true);
-      bridge.invoke<{ exists: boolean; raw: string; record: Record<string, unknown> | null }>("record.read", {
-        directory: selectedEntry.directory,
-      })
-        .then(res => alive&&setRecordData(res))
-        .catch(() => alive&&setRecordData({ exists: false, raw: "", record: null }))
-        .finally(() => alive&&setDocLoading(false));
-      return ()=>{alive=false;};
-    }
-    if (!currentDocRelPath){setDocLoading(false);return;}
-    setDocContent("");
-    setDocLoading(true);
-    setDocEditMode(Object.hasOwn(viewStateRef.current.drafts, currentDocRelPath));
-    bridge.fs.readText(currentDocRelPath)
-      .then(res => alive&&setDocContent(res.content))
-      .catch(() => alive&&setDocContent(""))
-      .finally(() => alive&&setDocLoading(false));
-    return ()=>{alive=false;};
-  }, [bridge, selectedEntry, viewState.view, viewState.docTab, currentDocRelPath]);
+  const paperPath = viewState.view !== "browse" || !selectedEntry || selectedEntry.looseFile ? null
+    : viewState.docTab === "record" ? `${selectedEntry.directory}/record.json` : currentDocRelPath;
+  const paper = useSelectedText(bridge, paperPath, selectedEntry, viewState.drafts);
+  const { content: docContent, loading: docLoading, editing: docEditMode, setEditing: setDocEditMode } = paper;
 
   const activeDraftKey = currentDocRelPath ?? "";
   const activeDraftValue = activeDraftKey && activeDraftKey in viewState.drafts
@@ -703,18 +672,24 @@ export const LiteratureWorkspace: React.FC<LiteratureWorkspaceProps> = ({
     : docContent;
   const docIsDirty = docEditMode && activeDraftValue !== docContent;
 
+  const saveText = async (path: string, content: string, reader: ReturnType<typeof useSelectedText>) => {
+    const draft = viewState.drafts[path];
+    await bridge.fs.writeText(path, content);
+    reader.saved(content, viewStateRef.current.drafts[path] === draft);
+    // 写入期间继续输入的内容仍是下一份草稿。
+    updateState(prev => {
+      if (prev.drafts[path] !== draft) return prev;
+      const drafts = { ...prev.drafts };
+      delete drafts[path];
+      return { ...prev, drafts };
+    });
+  };
+
   const saveCurrentDoc = async () => {
     if (!currentDocRelPath) return;
     setDocSaving(true);
     try {
-      await bridge.fs.writeText(currentDocRelPath, activeDraftValue);
-      setDocContent(activeDraftValue);
-      updateState(prev => {
-        const nextDrafts = { ...prev.drafts };
-        delete nextDrafts[currentDocRelPath];
-        return { ...prev, drafts: nextDrafts };
-      });
-      setDocEditMode(false);
+      await saveText(currentDocRelPath, activeDraftValue, paper);
       bridge.ui.toast("已保存文档", "success");
       void loadAll(true);
     } catch (err) {
@@ -731,37 +706,15 @@ export const LiteratureWorkspace: React.FC<LiteratureWorkspaceProps> = ({
     [briefingEntries, viewState.selectedBriefingSlug],
   );
 
-  useEffect(() => {
-    if (viewState.view !== "briefings" || !selectedBriefing) {
-      setBriefingContent("");
-      return;
-    }
-    setBriefingEditMode(Object.hasOwn(viewStateRef.current.drafts, selectedBriefing.relativePath));
-    setLoadedReport(null);
-    let alive=true;
-    setBriefingContent("");
-    bridge.fs.readText(selectedBriefing.relativePath)
-      .then(res => {
-        if (!alive) return;
-        setBriefingContent(res.content);
-        setLoadedReport(selectedBriefing);
-      })
-      .catch(error => { if (alive) bridge.ui.toast(String(error), "error"); });
-    return ()=>{alive=false;};
-  }, [bridge, viewState.view, selectedBriefing]);
+  const briefing = useSelectedText(bridge, reportsOpen ? selectedBriefing?.relativePath ?? null : null, selectedBriefing, viewState.drafts);
+  const { content: briefingContent, editing: briefingEditMode, setEditing: setBriefingEditMode } = briefing;
+  const briefingReady = reportsOpen && !!selectedBriefing && !briefing.loading && !briefing.failed;
 
   const saveBriefing = async () => {
     if (!selectedBriefing) return;
     const draft = viewState.drafts[selectedBriefing.relativePath] ?? briefingContent;
     try {
-      await bridge.fs.writeText(selectedBriefing.relativePath, draft);
-      setBriefingContent(draft);
-      updateState(prev => {
-        const nextDrafts = { ...prev.drafts };
-        delete nextDrafts[selectedBriefing.relativePath];
-        return { ...prev, drafts: nextDrafts };
-      });
-      setBriefingEditMode(false);
+      await saveText(selectedBriefing.relativePath, draft, briefing);
       bridge.ui.toast("报告已保存", "success");
       setBriefRefresh(n=>n+1);
     } catch (err) {
@@ -849,18 +802,7 @@ export const LiteratureWorkspace: React.FC<LiteratureWorkspaceProps> = ({
     return counts;
   }, [materialEntries]);
 
-  const [externalUrl,setExternalUrl]=useState<string|null>(null);
-  useEffect(()=>{
-    let alive=true,url="";
-    setExternalUrl(null);
-    if(!selectedEntry?.reference||viewState.view!=="browse"||viewState.docTab!=="pdf")return;
-    void bridge.invoke<{data:string}>("library.reference",{scopeId,key:selectedEntry.key}).then(({data})=>{
-      if(!alive)return;
-      const bytes=Uint8Array.from(atob(data),c=>c.charCodeAt(0));
-      url=URL.createObjectURL(new Blob([bytes],{type:"application/pdf"}));setExternalUrl(url);
-    }).catch(e=>{if(alive)bridge.ui.toast(String(e),"error");});
-    return ()=>{alive=false;if(url)URL.revokeObjectURL(url);};
-  },[selectedEntry,viewState.view,viewState.docTab,scopeId,bridge]);
+  const externalUrl = useExternalPdf(bridge, viewState.view === "browse" && (viewState.docTab === "pdf" || viewState.splitPdf) ? selectedEntry : null);
   const pageEntries = filteredEntries.slice(currentPage * 50, (currentPage + 1) * 50);
   const pageSelected = pageEntries.filter((p) => checked.has(p.key)).length;
   function mark(keys: string[], value: boolean) {
@@ -932,13 +874,14 @@ export const LiteratureWorkspace: React.FC<LiteratureWorkspaceProps> = ({
     && !selectedEntry.looseFile
     && (viewState.docTab === "ai" || viewState.docTab === "human")
     && !docLoading
+    && !paper.failed
     && !docEditMode
     && !docIsDirty,
   );
   const briefingSectionEnabled = Boolean(
     viewState.view === "briefings"
     && selectedBriefing
-    && loadedReport === selectedBriefing
+    && briefingReady
     && !briefingEditMode
     && !briefingDraft,
   );
@@ -992,7 +935,7 @@ export const LiteratureWorkspace: React.FC<LiteratureWorkspaceProps> = ({
     briefingContent,
     docEditMode,
     briefingEditMode,
-    loadedReport,
+    briefingReady,
     split,
   ]);
   const activeSection = sectionContext.enabled
@@ -1558,7 +1501,7 @@ export const LiteratureWorkspace: React.FC<LiteratureWorkspaceProps> = ({
                           </button>
                         </>
                       ) : (
-                        <button type="button" className="db-btn sm" disabled={docLoading} onClick={() => setDocEditMode(true)}>
+                        <button type="button" className="db-btn sm" disabled={docLoading || paper.failed} onClick={() => setDocEditMode(true)}>
                           {docContent ? "编辑" : "新建笔记"}
                         </button>
                       )
@@ -1571,7 +1514,7 @@ export const LiteratureWorkspace: React.FC<LiteratureWorkspaceProps> = ({
                     pdfAssetUrl ? (
                       <PdfReader key={`${pdfContextSource}:${jump?.seq ?? 0}`} path={documentPath(pdfPath)}
                         className="literature-pdf-frame" src={pdfAssetUrl} title={selectedEntry.name || selectedEntry.key}
-                        initialPage={jump?.page} onPageChange={handlePdfPageChange}
+                        {...(jump && { initialPage: jump.page })} onPageChange={handlePdfPageChange}
                         onPageError={message => { if (jump) setPdfError({ seq: jump.seq, message }); }} />
                     ) : (
                       <div className="literature-empty">
@@ -1582,7 +1525,9 @@ export const LiteratureWorkspace: React.FC<LiteratureWorkspaceProps> = ({
                   )}
 
                   {viewState.docTab !== "pdf" && (
-                    viewState.docTab === "record" ? (
+                    paper.failed && !docEditMode ? (
+                      <div className="literature-empty">读取失败，请刷新后重试。</div>
+                    ) : viewState.docTab === "record" ? (
                       <div className="literature-doc-scroll">
                         {docLoading ? (
                           <p style={{ color: "var(--muted)" }}>读取规范记录中…</p>
@@ -1590,7 +1535,7 @@ export const LiteratureWorkspace: React.FC<LiteratureWorkspaceProps> = ({
                           <div className="db-prose">
                             <h3>规范记录（record.json）</h3>
                             {selectedEntry.summary && <blockquote><p>{selectedEntry.summary}</p></blockquote>}
-                            <pre><code>{recordData?.raw || "（未找到 record.json）"}</code></pre>
+                            <pre><code>{docContent || "（未找到 record.json）"}</code></pre>
                           </div>
                         )}
                       </div>
@@ -1701,7 +1646,7 @@ export const LiteratureWorkspace: React.FC<LiteratureWorkspaceProps> = ({
                         </>
                       ) : (
                         <>
-                          <button type="button" className="db-btn sm" disabled={loadedReport !== selectedBriefing} onClick={() => setBriefingEditMode(true)}>编辑</button>
+                          <button type="button" className="db-btn sm" disabled={!briefingReady} onClick={() => setBriefingEditMode(true)}>编辑</button>
                           <button type="button" className="db-btn sm" onClick={() => void bridge.fs.openInOs(selectedBriefing.relativePath)}>
                             外部打开
                           </button>
@@ -1710,7 +1655,8 @@ export const LiteratureWorkspace: React.FC<LiteratureWorkspaceProps> = ({
                     </div>
                   </div>
                 </div>
-                {loadedReport !== selectedBriefing ? null : briefingEditMode ? (
+                {briefing.failed ? <div className="literature-empty">简报读取失败，请刷新后重试。</div> :
+                !briefingReady ? null : briefingEditMode ? (
                   <div className="literature-editor-wrap">
                     <MarkdownEditor workspaceRoot={bridge.scope.workspaceRoot} path={documentPath(selectedBriefing.relativePath)} mode={split ? "split" : "edit"}
                       loadImage={loadImage} previewClass="literature-doc-scroll" onClick={handleProseClick(selectedBriefing.relativePath)}

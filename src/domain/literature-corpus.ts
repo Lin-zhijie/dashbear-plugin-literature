@@ -94,6 +94,7 @@ export interface LiteratureCorpusEntry {
   pdfFile?: string;
   groupNames?: string[];
   reference?: boolean;
+  recordStamp?: string;
   materialHash?: string | null;
   name: string | null;
   category: LiteratureCorpusCategory | null;

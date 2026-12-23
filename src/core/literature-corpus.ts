@@ -41,11 +41,12 @@ async function readRecord(file:string) {
   if (!s.isFile()) throw new Error("record.json 不是常规文件");
   const stamp = [s.ino,s.size,s.mtimeNs,s.ctimeNs].join(":");
   const cached = records.get(file);
-  if (cached?.stamp===stamp) return cached.value;
+  if (cached?.stamp===stamp) return cached;
   const value:unknown=JSON.parse((await fs.readFile(file,"utf8")).replace(/^\uFEFF/,""));
   if(records.size>=4096) records.delete(records.keys().next().value!);
-  records.set(file,{stamp,value});
-  return value;
+  const result = { stamp, value };
+  records.set(file, result);
+  return result;
 }
 
 async function listDirs(p:string){
@@ -290,9 +291,11 @@ async function readPaperDirectory(
   seen.set(key, relative);
 
   let record: Record<string, unknown> = {};
+  let recordStamp: string | undefined;
   if (present[RECORD_FILE]) {
     try {
-      const parsed = await readRecord(path.join(paperDir, RECORD_FILE));
+      const { value: parsed, stamp } = await readRecord(path.join(paperDir, RECORD_FILE));
+      recordStamp = stamp;
       if (parsed !== null && typeof parsed === "object" && !Array.isArray(parsed)) record = parsed as Record<string, unknown>;
       else issues.push({ key, kind: "record_unreadable", detail: "record.json 不是对象" });
     } catch (error) {
@@ -338,6 +341,7 @@ async function readPaperDirectory(
     name: asString(record.title) ?? looseFile?.slice(0,-4) ?? null,
     reference: (record.material as {kind?:string}|undefined)?.kind==="reference",
     materialHash,
+    ...(recordStamp ? { recordStamp } : {}),
     category: declared,
     summary: asString(record.summary),
     provenance: {

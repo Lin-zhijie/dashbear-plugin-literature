@@ -412,11 +412,15 @@ test("catalog shares reads, checks changed files and respects explicit refresh",
   const [a, b] = await Promise.all([scan(), scan()]);
   assert.equal(a, b);
   assert.equal(await scan(), a);
+  assert.ok(a.entries[0].recordStamp);
+  assert.equal((await scan(true)).entries[0].recordStamp, a.entries[0].recordStamp);
   await write(
     path.join(root, res.results[0].directory, "record.json"),
     JSON.stringify({ ...row.data, title: "after" }),
   );
-  assert.equal((await scan(true)).entries[0].name, "after");
+  const updated = (await scan(true)).entries[0];
+  assert.equal(updated.name, "after");
+  assert.notEqual(updated.recordStamp, a.entries[0].recordStamp);
 });
 
 test("concurrent writers, damaged files, material drift and README recovery", async () => {

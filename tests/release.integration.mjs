@@ -42,6 +42,33 @@ test("可复现的文献台发行包支持离线安装、双模、命令迁移�
   mkdirSync(dir);
   run(work, "tar", "-xzf", archive, "-C", dir);
   assert.equal(read(path.join(dir, "dist-ui/document-kit.json")).origin, "standalone");
+  const packaged = read(path.join(dir, "dashbear-plugin.json"));
+  assert.equal(packaged.version, version);
+  assert.deepEqual(packaged.ui.links, [
+    { kind: "paper", label: "论文", extensions: [".pdf"] },
+    { kind: "briefing", label: "领域简报" },
+    { kind: "material", label: "文献材料", extensions: [".md"] },
+  ]);
+  assert.equal(packaged.ui.entryHtml, "index.html");
+  const normalizeText = text => text.replace(/\r\n/g, "\n");
+  assert.equal(
+    normalizeText(readFileSync(path.join(dir, packaged.expert.instructions), "utf8")),
+    normalizeText(readFileSync(path.join(source, packaged.expert.instructions), "utf8")),
+  );
+  assert.ok(readFileSync(path.join(dir, packaged.expert.icon))
+    .equals(readFileSync(path.join(source, packaged.expert.icon))));
+  assert.equal(
+    normalizeText(readFileSync(path.join(dir, "page.md"), "utf8")),
+    normalizeText(readFileSync(path.join(source, "page.md"), "utf8")),
+  );
+  assert.ok(files.includes("dist-ui/" + packaged.ui.entryHtml));
+  assert.ok(files.includes(packaged.standalone.cliEntry.replace(/^\.\//, "")));
+  const entryHtml = readFileSync(path.join(dir, "dist-ui/index.html"), "utf8");
+  assert.match(entryHtml, /id="root"/);
+  const entryAssets = [...entryHtml.matchAll(/(?:src|href)="\.\/(assets\/[^"]+)"/g)]
+    .map(match => "dist-ui/" + match[1]);
+  assert.ok(entryAssets.some(name => name.endsWith(".js")), "独立页面入口缺少脚本资源");
+  for (const asset of entryAssets) assert.ok(files.includes(asset), "独立页面入口资源缺失 " + asset);
   assert.ok(files.includes("dist-ui/pdfjs/standard_fonts/LICENSE_LIBERATION"));
   assert.ok(files.includes("dist/core/literature-download-worker.py"));
   assert.ok(files.includes("licenses/zod.txt"));
@@ -54,6 +81,7 @@ test("可复现的文献台发行包支持离线安装、双模、命令迁移�
   const plugin = createDashBearPlugin();
   for (const asset of [plugin.manifest.expert.icon, plugin.manifest.expert.instructions, "page.md"])
     assert.ok(files.includes(asset));
+  assert.deepEqual(plugin.manifest.ui.links, packaged.ui.links);
   assert.equal((await plugin.getExpertGuidanceSnapshot()).entries.length, 9);
   const context = { mode: "embedded", traceSink: { async write() {} } };
   const mcp = new McpServer({ name: "test-host", version: "1" });
@@ -64,26 +92,41 @@ test("可复现的文献台发行包支持离线安装、双模、命令迁移�
     'import { createDashBearPlugin } from "./dist/dashbear-entry.js";',
     'import { startLiteratureStandaloneServer } from "./dist/index.js";',
     'const plugin = createDashBearPlugin();',
-    'let registration;',
-    'plugin.registerMcpTools({registerTool(...args){registration=args}}, {mode:"embedded",traceSink:{async write(){}}}, {});',
-    'const boot = async () => registration[1].outputSchema.parse((await registration[2]({category:"bootstrap"})).structuredContent);',
-    'const bootstrap = await boot();',
-    'plugin.registerExpertTools({registerTool(...args){registration=args}}, {workspaceRoot:process.env.HOME});',
-    'const sessionGuide = await boot();',
+    'let mcpRegistration;',
+    'let expertRegistration;',
+    'const mcpTools = [];',
+    'const expertTools = [];',
+    'plugin.registerMcpTools({registerTool(name,...args){mcpTools.push(name);mcpRegistration=[name,...args];}}, {mode:"embedded",traceSink:{async write(){}}}, {});',
+    'const bootstrap = mcpRegistration[1].outputSchema.parse((await mcpRegistration[2]({category:"bootstrap"})).structuredContent);',
+    'plugin.registerExpertTools({registerTool(name,...args){expertTools.push(name);expertRegistration=[name,...args];}}, {workspaceRoot:process.env.HOME});',
+    'const sessionGuide = expertRegistration[1].outputSchema.parse((await expertRegistration[2]({category:"bootstrap"})).structuredContent);',
     'const running = await startLiteratureStandaloneServer({port:0,defaultWorkspace:process.env.HOME});',
     'try {',
     ' const state = await (await fetch(running.uiUrl+"api/state?view=library")).json();',
-    ' const ui = await (await fetch(running.uiUrl)).text();',
-    ' console.log(JSON.stringify({name:registration[0],guides:bootstrap.entryIndex.length,entry:bootstrap.cli.path,cli:bootstrap.cli,expert:sessionGuide.cli,version:state.version,ui:ui.includes("id=\\"root\\"")}));',
+    ' const uiResponse = await fetch(running.uiUrl);',
+    ' const ui = await uiResponse.text();',
+    ' const script = ui.match(/<script[^>]+src="([^"]+)"/)?.[1];',
+    ' const asset = script ? await fetch(new URL(script,running.uiUrl)) : null;',
+    ' const uiAsset = asset ? (await asset.text()).length > 0 : false;',
+    ' console.log(JSON.stringify({mcpTools,expertTools,name:expertRegistration[0],guides:bootstrap.entryIndex.length,expertMode:sessionGuide.mode,expertGuides:sessionGuide.entryIndex.length,expertInstructions:sessionGuide.instructions,entry:bootstrap.cli.path,cli:bootstrap.cli,expert:sessionGuide.cli,version:state.version,ui:uiResponse.ok&&ui.includes("id=\\"root\\""),uiScript:script,uiAsset}));',
     '} finally { await running.close(); }',
   ].join("\n")));
-  assert.equal(result.name, "literature_get_guidance");
+  assert.deepEqual(result.mcpTools, ["literature_get_guidance"]);
+  assert.deepEqual(result.expertTools, ["literature_get_guidance"]);
+  assert.deepEqual(plugin.manifest.layer1.tools, result.expertTools);
+  assert.equal(result.name, result.expertTools[0]);
   assert.equal(result.guides, 9);
+  assert.equal(result.expertMode, "bootstrap");
+  assert.equal(result.expertGuides, 9);
+  assert.ok(result.expertInstructions.some(line => line.includes("本课题")));
   assert.equal(result.entry, path.join(dir, "dist/cli/main.js"));
   assert.deepEqual(result.cli.commands, read(path.join(dir, "dist/cli/catalog.json")).commands.map(c => c.command));
   assert.match(result.cli.help, /main\.js' --help --json$/);
   assert.equal(result.version, version);
   assert.equal(result.ui, true);
+  assert.match(result.uiScript ?? "", /^\.\/assets\/.+\.js$/);
+  assert.equal(result.uiAsset, true);
+  assert.ok(files.includes("dist-ui/" + result.uiScript.replace(/^\.\//, "")));
   const session = path.join(work, "会话");
   const topic = path.join(work, "课题");
   mkdirSync(session);

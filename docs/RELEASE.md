@@ -1,12 +1,12 @@
 # 文献台预编译版
 
-安装 Node.js 24，或使用 Node.js 22.12 及以上版本。在 DashBear 安装时勾选「文献台」，宿主会验证发行包，再挂载插件。发布包已包含运行依赖、离线 PDF 资源和命令行工具。安装无需克隆仓库、运行 npm 或下载依赖。
+在 Windows 安装版 DashBear 的「插件管理」中选择「安装文献台」。工作台从文献台自己的 GitHub Releases 下载对应版本，核对 SHA-256 后加载界面、后端和文献专家，并配置 `dashbear-literature` 命令。安装主程序时不选插件。首次安装和在线更新需要联网。工作台提供 Node 运行环境，无需单独安装 Node、克隆源码或运行 npm。
 
 在支持专家会话的 DashBear 中，文献专家默认直接读写本课题的 `literature/`。会话私有目录可放临时材料，关联 Run 后还可在其中保留过程证据。会话命令可省略 `--root`。
 
 ## 独立使用
 
-从可信来源获取发行包，对照发行目录核对 SHA-256，解压至独立程序目录。在该目录执行以下命令，把路径替换为包含文献库的课题目录。
+单独使用请准备 Node.js 24 或 22.12 及以上的 22.x 版本。从可信来源获取发行包，对照发行目录核对 SHA-256，解压至独立程序目录。在该目录执行以下命令，把路径替换为包含文献库的课题目录。
 
     node scripts/setup.mjs
     node dist/standalone/cli.js --root "<课题目录>" --open
@@ -15,7 +15,7 @@
 
 ## 命令与维护
 
-安装程序在用户主目录的 .local/bin 中添加 dashbear-literature 启动脚本，保留既有同名命令和本地修改。它不会修改 PATH。若终端无法找到命令或已有同名命令，直接在程序目录执行以下命令。
+工作台安装插件和独立安装都会在用户主目录的 .local/bin 中添加 dashbear-literature 启动脚本（Windows 下为 .cmd，复用安装时的 Node），保留既有同名命令和本地修改。它不会修改 PATH。若终端无法找到命令或已有同名命令，直接在程序目录执行以下命令。
 
     node dist/cli/main.js --help
     node dist/cli/main.js guide bootstrap --json

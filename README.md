@@ -16,7 +16,9 @@
 
 ## 作为 DashBear 插件使用
 
-安装时可在含官方插件包的 DashBear 发行版中选中「文献台」。已有预编译包也可以按[预编译版指南](docs/RELEASE.md)离线安装或独立运行。
+在 Windows 安装版中打开 **插件管理**，在「可安装插件」里点击「安装文献台」。工作台会从[本仓库 Releases](https://github.com/Lin-zhijie/dashbear-plugin-literature/releases) 下载经校验的插件包，随插件配置 `dashbear-literature` 命令。安装主程序时无需选择插件，也无需再装一个桌面程序。已有的同名命令和手动挂载会保留。
+
+在新终端运行 `dashbear-literature --help`。如命令目录不在 PATH，请按插件页提示使用完整路径。后续由工作台检查和更新受管版本。已有预编译包也可以按[预编译版指南](docs/RELEASE.md)离线安装或独立运行。
 
 ### 从源码安装
 

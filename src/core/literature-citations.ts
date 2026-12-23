@@ -1160,7 +1160,7 @@ export class LiteratureCitationsClient {
     const timeoutMs = Math.max(1000, Math.min(command.timeoutMs ?? 20_000, 120_000));
     const maxRetries = Math.max(0, Math.min(command.maxRetries ?? 1, 4));
     const mailto = command.mailto ?? this.defaultMailto;
-    const ua = `DashBearLiterature/0.2.0 (mailto:${mailto})`;
+    const ua = `DashBearLiterature/0.2.2 (mailto:${mailto})`;
     const requestedSources = command.sources && command.sources.length > 0 ? command.sources : null;
 
     const backwardSources = requestedSources

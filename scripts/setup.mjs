@@ -26,6 +26,10 @@ npm("--version");
 // npm ci removes node_modules. On upgrades, keep in-use binaries and the lockfile.
 npm(...(existsSync("node_modules") ? ["install", "--no-save"] : ["ci"]), "--include=dev", "--prefer-offline", "--no-audit", "--no-fund");
 npm("run", "build");
+if (process.env.DASHBEAR_DEV_PROFILE) {
+  console.log("开发版插件已构建。开发目录内可运行 node dist/cli/main.js --help。");
+  process.exit(0);
+}
 node("scripts/pack-cli.mjs");
 node("scripts/install-cli.mjs");
 const bin = path.join(homedir(), ".local", "bin");
