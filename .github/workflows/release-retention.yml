@@ -1,0 +1,13 @@
+name: Release retention
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  retain:
+    if: github.repository_owner == 'Lin-zhijie'
+    uses: Lin-zhijie/dashbear-research/.github/workflows/release-retention.yml@c17c1e3122bf564972deef4afb31a5e6fb92e9c4
