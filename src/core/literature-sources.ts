@@ -465,7 +465,7 @@ export class LiteratureSourceClient {
     const mailto = command.mailto ?? this.defaultMailto;
     const compact = command.compact ?? true;
     const includeReferences = command.includeReferences ?? !compact;
-    const ua = `DashBearLiterature/0.2.2 (mailto:${mailto})`;
+    const ua = `DashBearLiterature/0.1.1 (mailto:${mailto})`;
 
     const finish = (
       endpoint: string,
@@ -861,7 +861,7 @@ export class LiteratureSourceClient {
     const timeoutMs = Math.max(1000, Math.min(command.timeoutMs ?? 15_000, 60_000));
     const mailto = command.mailto ?? this.defaultMailto;
     const includeRaw = command.includeRaw ?? false;
-    const ua = `DashBearLiterature/0.2.2 (mailto:${mailto})`;
+    const ua = `DashBearLiterature/0.1.1 (mailto:${mailto})`;
     const normalizedDoi = normalizeDoi(command.doi);
     const parsedArxiv = parseArxivId(command.arxivId);
     const normalizedPmid = normalizePmid(command.pmid);
