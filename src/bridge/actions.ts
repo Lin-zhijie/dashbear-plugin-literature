@@ -117,6 +117,46 @@ export async function handleLiteratureBridgeAction(
       };
     }
 
+    case "object.preview": {
+      const kind = typeof input.kind === "string" ? input.kind : "";
+      const key = typeof input.key === "string" ? input.key.trim() : "";
+      const rawPath = typeof input.path === "string" ? input.path.replaceAll("\\", "/").trim() : "";
+      const page = typeof input.page === "number" && Number.isInteger(input.page) && input.page > 0 ? input.page : undefined;
+      if (rawPath) {
+        const lower = rawPath.toLowerCase();
+        if (lower.endsWith(".pdf")) {
+          return { preview: { kind: "pdf", title: key || rawPath.split("/").pop() || "论文 PDF", path: rawPath, page } };
+        }
+        if (lower.endsWith(".md") || lower.endsWith(".markdown")) {
+          return { preview: { kind: "markdown", title: key || rawPath.split("/").pop() || "文献材料", path: rawPath } };
+        }
+      }
+      if (kind === "briefing" && key) {
+        const rel = key.endsWith(".md") ? `literature/briefings/${key}` : `literature/briefings/${key}.md`;
+        return { preview: { kind: "markdown", title: key, subtitle: "领域简报", path: rel } };
+      }
+      if (key) {
+        const scan = await scanLiteratureCorpus(scope.workspaceRoot);
+        const entry = scan.entries.find((e) => e.key === key);
+        if (entry) {
+          const title = entry.name || entry.key;
+          const subtitle = [entry.keyInfo.venue, entry.keyInfo.year].filter(Boolean).join(" · ") || undefined;
+          const base = entry.directory.replaceAll("\\", "/").replace(/\/+$/, "");
+          if (kind === "material" && entry.files.aiReport) {
+            return { preview: { kind: "markdown", title, subtitle, path: `${base}/report-ai.md` } };
+          }
+          if (entry.files.pdf || entry.pdfFile || entry.looseFile) {
+            const pdfName = entry.looseFile || entry.pdfFile || "paper.pdf";
+            return { preview: { kind: "pdf", title, subtitle, path: `${base}/${pdfName}`, page } };
+          }
+          if (entry.files.aiReport) {
+            return { preview: { kind: "markdown", title, subtitle, path: `${base}/report-ai.md` } };
+          }
+        }
+      }
+      return { preview: null };
+    }
+
     case "runtime.check": {
       return checkLiteratureRuntime();
     }
