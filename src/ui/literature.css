@@ -240,6 +240,10 @@
   color: var(--fg);
   line-height: 1.38;
   margin-bottom: 3px;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
 }
 
 .literature-paper-summary {
@@ -250,6 +254,25 @@
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
   overflow: hidden;
+}
+
+.literature-paper-venue {
+  color: var(--fg);
+  line-height: 1.38;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.literature-paper-year {
+  font-size: 11.5px;
+  color: var(--muted);
+  line-height: 1.4;
+  margin-top: 3px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .literature-materials {
@@ -523,7 +546,7 @@ button.lit-disclose { height: 30px; }
 .lit-tree-link span { overflow-wrap: anywhere; }
 .lit-tree-link small { margin-left: auto; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
 .lit-library-layout input[type="checkbox"] { accent-color: var(--accent); cursor: pointer; }
-.lit-export { flex-wrap: wrap; font-size: 12px; color: var(--muted); }
+.lit-export { flex: none; flex-wrap: wrap; font-size: 12px; color: var(--muted); min-height: 30px; }
 .lit-export .db-select { margin-left: auto; min-height: 28px; height: 28px; padding-block: 0; }
 @container (max-width: 850px) {
   .lit-tree { width: 178px; }

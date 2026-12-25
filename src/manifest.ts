@@ -40,6 +40,11 @@ export const LITERATURE_MANIFEST: PluginManifest = {
     action: "overview.summary",
     title: "文献台",
   },
+  artifactWorkspace: {
+    action: "object.workspace",
+    listAction: "object.workspaces",
+    assetAction: "object.asset",
+  },
   layer1: {
     title: "文献台（literature）",
     triggerScenarios: ["文献调研", "引文扩展", "论文阅读与精读", "领域分析与简报", "论文下载核验与语料整理"],

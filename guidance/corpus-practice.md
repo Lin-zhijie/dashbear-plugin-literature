@@ -15,16 +15,23 @@
 
 若 `library list` 返回 `looseFile`，该 PDF 尚未建档。分诊前执行 `dashbear-literature library prepare KEY --root W --json`，使用返回的 `directory` 读取 `paper.pdf` 并核对书目信息。禁止将报告写在共享目录。该命令只整理库内 PDF，不移动外部引用。
 
-## 二、一篇论文一个目录
+## 二、一篇论文一个目录（单篇论文定制化工作区）
 
 ```text
 literature/papers/<group>/<key>/
+  README.md         课题档案与跨 AI 交接账本（收录理由、引用点、分诊演变、问答与核查日志）
   paper.pdf         正文，排他写入，绝不覆盖
-  record.json       名称、类别、关键信息、简介、轮次溯源与核验证据
-  report-ai.md      仅 core 在通读后写的 AI 精读报告
+  record.json       名称、类别、关键信息、简介、轮次溯源、linkedRuns、readingHistory 与核验证据
+  report-ai.md      仅 core 在通读后写的纯粹 AI 精读报告
   report-human.md   人类笔记 / 人工阅读报告（Agent 严格只读）
+  extracts/         按需：可复用全文/表格/图表抽取缓存
+  evidence/         按需：引文核验卡片与原文页码锚点
+  history/          按需：report-ai.md 重大更新前快照备份
+  tmp/              按需：临时解析缓存（不计入正式语料）
 ```
 
+- **单篇闭环、双轴分工**：围绕单篇论文的精读、引文核验、提取与问答直接在论文文件夹内闭环（沉淀到 `README.md`、`extracts/`、`evidence/` 与 `report-ai.md`），无需仅为此单篇新建通用 Run；跨论文调研或涉及代码实验时，再在 `record.json.linkedRuns` 记录轻量引用。
+- 存量旧论文目录没有 `README.md` 时零报错兼容；首次执行 `library triage` 时会自动冷启动创建轻量档案，已存在则只追加一行分诊记录。
 - `<group>` 是可选的整理分层（例如按研究方向分文件夹），需要归类时才建，不预置固定分类；不建分组时直接放 `literature/papers/<key>/`。
 - `<key>` 按强标识派生、一经写入不改名：DOI 优先，其次 arXiv 基础 ID，再次 PMID，最后标题兜底。预印本与正式版各自成 key，在 `record.json` 的 `related` 里互相登记。
 - 发现同一 key 的不同正文时保留原件，先核对版本与身份，禁止覆盖。

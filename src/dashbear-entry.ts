@@ -37,6 +37,7 @@ function toPluginManifest(registration: RegistrationManifest): PluginManifest {
   if (registration.ui) manifest.ui = registration.ui;
   if (registration.standalone) manifest.standalone = registration.standalone;
   if (registration.overview) manifest.overview = registration.overview;
+  if (registration.artifactWorkspace) manifest.artifactWorkspace = registration.artifactWorkspace;
   return manifest;
 }
 

@@ -667,13 +667,14 @@ test("分诊只替换 reading，跨命令与智能组共用缺口，旧记录零
     cli([...triageArgs, "--from", "-"], batch, 2);
   assert.equal(await fs.readFile(file("a"), "utf8"), raw);
   cmd("library", "triage", "a", "--depth", "core", "--run", "run-1");
-  const { reading, ...rest } = JSON.parse(await fs.readFile(file("a"), "utf8"));
+  const { reading, readingHistory, ...rest } = JSON.parse(await fs.readFile(file("a"), "utf8"));
   assert.deepEqual(rest, legacy);
   assert.equal(reading.decidedInRun, "run-1");
   assert.equal(new Date(reading.decidedAt).toISOString(), reading.decidedAt);
+  assert.deepEqual(readingHistory, [reading]);
   assert.equal(await fs.readFile(notes, "utf8"), "人写的");
   assert.deepEqual(await fs.readFile(path.join(papers, "a", "paper.pdf")), pdf("a"));
-  assert.deepEqual((await fs.readdir(path.join(papers, "a"))).sort(), ["paper.pdf", "record.json", "report-human.md"]);
+  assert.deepEqual((await fs.readdir(path.join(papers, "a"))).sort(), ["README.md", "paper.pdf", "record.json", "report-human.md"]);
   assert.equal(cmd("library", "triage", "--key", "b", "--key", "c", "--depth", "skim", "--note", "综述").updated, 2);
   const batch = await write(path.join(root, "batch.json"), JSON.stringify([
     { key: "c", depth: "excluded", note: "不同任务" }, { key: "d", depth: "skim" },

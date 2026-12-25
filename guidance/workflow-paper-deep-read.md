@@ -2,9 +2,11 @@
 
 先确认目标已分诊为 `core`。本指南供需要核对核心机制与实验的读者和 Agent 使用。若尚未决定，先按 `entryId=gent_lit_corpus_practice` 整理和分诊。skim 与 excluded 只需一句话定位，到此停止。以下步骤只适用于 core。
 
-## 第 1 步：核对阅读对象
+## 第 1 步：核对阅读对象与论文工作区
 
-用 `dashbear-literature library show KEY --root W` 确认 reading.depth 与目录。若返回 looseFile，按入库指南执行 `library prepare` 并分诊后再继续。缺正文或引用断链时按该指南补齐，受阻就停下。
+用 `dashbear-literature library show KEY --root W` 确认 reading.depth、`workspaceDir`、`readmePath`/`readmeExists` 与 `extracts/` / `evidence/` 目录情况。若返回 looseFile，按入库指南执行 `library prepare` 并分诊后再继续。缺正文或引用断链时按该指南补齐，受阻就停下。
+
+单篇论文精读与核验直接在该论文文件夹 `literature/papers/[<group>/]<key>/` 闭环，无需仅为此单篇新建通用 Run：先读已有 `README.md` 与 `record.json` 接续前序判断；可复用的全文/表格/图表抽取沉淀到 `extracts/`，引文页码核验卡片沉淀到 `evidence/`，重大改写 `report-ai.md` 前的旧稿快照放入 `history/`，临时解析放 `tmp/`。
 
 ## 第 2 步：核对全文完整性与版本身份
 - **动作**：读取扫描结果 facts 检查 `identityStatus`、`pdfBytes`、页数与版本线索（arXiv 预印本 vs 顶会/期刊录用版；若并存则在 `related` 中互注）；未核验时先运行 `dashbear-literature verify` 或核对首页标题、作者、DOI/arXiv ID 与章节页码完整性。
@@ -42,4 +44,4 @@
 
 ## 收口
 
-运行 `dashbear-literature library list --root W --core-pending --json` 核对本批 key 的 `corePending`。逐项解释剩余缺口与原因。缺口消失只说明报告文件存在，质量仍须依靠原文、图表与替换题名抽核。
+更新论文目录 `README.md` 的课题引用点、关键发现与待查问答日志（不破坏已有正文，仅增补本轮记录）。运行 `dashbear-literature library list --root W --core-pending --json` 核对本批 key 的 `corePending`。逐项解释剩余缺口与原因。缺口消失只说明报告文件存在，质量仍须依靠原文、图表与替换题名抽核。

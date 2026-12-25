@@ -63,6 +63,27 @@ export interface LiteratureReading {
   decidedInRun?: string;
 }
 
+export interface LinkedRunRef {
+  runId: string;
+  note?: string;
+  linkedAt?: string;
+}
+
+export interface ReadingHistoryEntry {
+  depth: string;
+  decidedAt: string;
+  note?: string;
+  decidedInRun?: string;
+}
+
+/** 单篇论文定制化工作区的标准按需子目录及其用途说明。 */
+export const PAPER_WORKSPACE_SUBDIRS = [
+  { name: "extracts", purpose: "可复用全文/表格/图表抽取缓存" },
+  { name: "evidence", purpose: "引文核验与原文页码锚点" },
+  { name: "history", purpose: "report-ai.md 重大更新前快照备份" },
+  { name: "tmp", purpose: "临时解析缓存" },
+] as const;
+
 export interface LiteratureAttention {
   triage: LiteratureReading["depth"] | "untriaged";
   corePending: boolean;

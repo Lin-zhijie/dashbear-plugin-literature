@@ -225,7 +225,7 @@ export function buildLiteratureBootstrapPhilosophy(mode: PluginMode, expert = fa
       "）、分组（group *）与引导（guide/schema" +
       (expert ? "" : "/doctor") +
       "）。",
-    "目录 literature/papers/[分组/]KEY/ 含 paper.pdf、record.json、report-ai.md、report-human.md（只读），简报放 literature/briefings/。先分诊（library triage 记 core/skim/excluded），仅 core 通读后写 report-ai.md。",
+    "目录 papers/[组/]KEY/（README、paper.pdf、record.json、report-ai.md、report-human.md 只读，按需 extracts/evidence/history/tmp）就地闭环；简报 briefings/。先分诊 core/skim/excluded，仅 core 写 report-ai.md。",
     "按 entryId 选读：调研 gent_lit_wf_survey，精读 gent_lit_wf_deep_read（fcat_literature_workflow），选源与命令表 gent_lit_master_guide，入库 gent_lit_corpus_practice。缺正文查 library list --root W --pending-downloads，扫摘要不算调研。" +
       (expert ? "" : "W 为工作区根。"),
   ].join("\n\n");

@@ -104,6 +104,73 @@ export interface PluginOverviewRegistration {
   title?: string;
 }
 
+export interface PluginArtifactWorkspaceRegistration {
+  /** 解析单个产物定制化工作区的只读桥接动作名（推荐 "object.workspace"） */
+  action: string;
+  /** 列出当前课题下该插件全部产物工作区的只读桥接动作名（推荐 "object.workspaces"） */
+  listAction?: string;
+  /** 解析单个产物的活态引用/嵌入快照的只读桥接动作名（推荐 "object.asset"） */
+  assetAction?: string;
+}
+
+export interface ArtifactAssetCitation {
+  formattedGb7714?: string;
+  authors?: string[];
+  year?: string | number;
+  venue?: string;
+  doi?: string;
+  pdfPath?: string;
+  summary?: string;
+}
+
+export interface ArtifactAssetSnapshot {
+  uri: string;
+  pluginId: string;
+  pluginName?: string;
+  kind: string;
+  key: string;
+  title: string;
+  revisionSha256: string;
+  updatedAt?: string;
+  workspaceDir?: string;
+  readmePath?: string;
+  citation?: ArtifactAssetCitation;
+}
+
+export interface ArtifactWorkspaceSubdir {
+  name: string;
+  purpose: string;
+  exists: boolean;
+}
+
+export interface ArtifactWorkspaceDescriptor {
+  pluginId: string;
+  kind: string;
+  key: string;
+  title: string;
+  relativeDir: string;
+  absoluteDir: string;
+  readmePath: string;
+  readmeExists: boolean;
+  recordPath: string;
+  subdirs: ArtifactWorkspaceSubdir[];
+  linkedRunIds?: string[];
+  recentSummary?: string;
+  updatedAt?: string;
+}
+
+export interface ArtifactWorkspaceSummary {
+  pluginId: string;
+  kind: string;
+  key: string;
+  title: string;
+  relativeDir: string;
+  readmePath: string;
+  readmeExists: boolean;
+  updatedAt?: string;
+  recentSummary?: string;
+}
+
 export interface PluginManifest {
   expert?: { name: string; description: string; icon: string; instructions: string };
   cli?: {executable:string;catalog:string};
@@ -131,6 +198,8 @@ export interface PluginManifest {
   standalone?: PluginStandaloneRegistration;
   /** 课题概览通用扩展点 */
   overview?: PluginOverviewRegistration;
+  /** 以产物为中心的定制化工作区（Artifact Workspace）只读桥接声明 */
+  artifactWorkspace?: PluginArtifactWorkspaceRegistration;
 }
 
 export interface PluginGuidanceCategoryMeta {

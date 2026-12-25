@@ -39,6 +39,11 @@
     "action": "overview.summary",
     "title": "文献台"
   },
+  "artifactWorkspace": {
+    "action": "object.workspace",
+    "listAction": "object.workspaces",
+    "assetAction": "object.asset"
+  },
   "layer1": {
     "title": "文献台（literature）",
     "triggerScenarios": [

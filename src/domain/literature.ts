@@ -279,6 +279,8 @@ export interface CanonicalLiteratureRecord {
   download_count?: number | null;
   field_sources?: Record<string, FieldSource[]> | null;
   missing_fields?: Record<string, string> | null;
+  linkedRuns?: Array<{ runId: string; note?: string; linkedAt?: string }>;
+  readingHistory?: Array<{ depth: string; decidedAt: string; note?: string; decidedInRun?: string }>;
   [key: string]: unknown;
 }
 

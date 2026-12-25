@@ -6,6 +6,7 @@ import { promises as fs } from "node:fs";
 import { createHash } from "node:crypto";
 import path from "node:path";
 import {
+  PAPER_WORKSPACE_SUBDIRS,
   materialState,
   literatureCorpusCategoryOrder,
   literatureCorpusCategoryValues,
@@ -28,7 +29,9 @@ const PAPER_FILE = "paper.pdf";
 const RECORD_FILE = "record.json";
 const AI_REPORT_FILE = "report-ai.md";
 const HUMAN_REPORT_FILE = "report-human.md";
-const KNOWN_FILES = [PAPER_FILE, RECORD_FILE, AI_REPORT_FILE, HUMAN_REPORT_FILE] as const;
+const README_FILE = "README.md";
+const KNOWN_FILES = [PAPER_FILE, RECORD_FILE, AI_REPORT_FILE, HUMAN_REPORT_FILE, README_FILE] as const;
+const KNOWN_SUBDIRS = new Set<string>(PAPER_WORKSPACE_SUBDIRS.map((item) => item.name));
 
 function toPosix(value: string): string {
   return value.replaceAll(path.sep, "/");
@@ -147,11 +150,13 @@ export async function scanLiteratureCorpus(
       const names = children.filter((n) => n.isFile()).map((n) => n.name);
       const relative = toPosix(path.relative(papersRoot, dir));
       const folders = children.filter((n) => n.isDirectory() && !n.isSymbolicLink());
+      const hasOnlyKnownSubdirs =
+        folders.length > 0 && folders.every((f) => KNOWN_SUBDIRS.has(f.name));
       const managed =
         relative &&
         (names.some((n) => KNOWN_FILES.some((f) => n === f && f !== PAPER_FILE)) ||
           (names.includes(PAPER_FILE) &&
-            !folders.length &&
+            (!folders.length || hasOnlyKnownSubdirs) &&
             names.filter((n) => /\.pdf$/i.test(n)).length === 1));
       if (managed) {
         jobs.push({

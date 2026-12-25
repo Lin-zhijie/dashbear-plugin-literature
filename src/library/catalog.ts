@@ -1,8 +1,12 @@
 import { bindMaterial } from "./material.js";
-import { literatureCorpusCategoryValues } from "../domain/literature-corpus.js";
+import {
+  PAPER_WORKSPACE_SUBDIRS,
+  literatureCorpusCategoryValues,
+  type LiteratureReading,
+  type ReadingHistoryEntry,
+} from "../domain/literature-corpus.js";
 import { z } from "zod";
 import { readingDepths } from "../core/attention.js";
-import type { LiteratureReading } from "../domain/literature-corpus.js";
 import fs from "node:fs/promises";
 import path from "node:path";
 import {
@@ -183,7 +187,76 @@ export const decision = z.strictObject({
   run: z.string().trim().min(1).optional(),
 });
 
-/** 整批先校验目标，再逐份比对原文并原子写入。只替换显式决定，不刷新总表。 */
+function formatTriageLine(reading: LiteratureReading): string {
+  const date = reading.decidedAt.slice(0, 10);
+  const parts = [`\`${reading.depth}\``];
+  if (reading.note) parts.push(reading.note);
+  if (reading.decidedInRun) parts.push(`Run: \`${reading.decidedInRun}\``);
+  return `- ${date} 分诊：${parts.join(" — ")}`;
+}
+
+function buildPaperReadmeTemplate(
+  key: string,
+  record: Record<string, unknown>,
+  reading: LiteratureReading,
+): string {
+  const title = (typeof record.title === "string" && record.title.trim()) || key;
+  const venue = typeof record.venue === "string" && record.venue.trim() ? record.venue.trim() : "";
+  const year = typeof record.year === "number" && Number.isFinite(record.year) ? String(record.year) : "";
+  const venueYear = [venue, year].filter(Boolean).join(" ") || "未标注";
+  const doi = typeof record.doi === "string" && record.doi.trim() ? record.doi.trim() : "";
+  const arxiv = typeof record.arxivId === "string" && record.arxivId.trim()
+    ? record.arxivId.trim()
+    : (typeof record.arxiv_id === "string" && record.arxiv_id.trim() ? record.arxiv_id.trim() : "");
+  const idParts = [doi ? `DOI: ${doi}` : "", arxiv ? `arXiv: ${arxiv}` : ""].filter(Boolean).join(" · ") || "未标注";
+
+  return [
+    `# ${title}`,
+    "",
+    `- 论文键：\`${key}\``,
+    `- 场馆/年份：${venueYear}`,
+    `- 标识：${idParts}`,
+    "",
+    "## 课题引用与收录理由",
+    "",
+    "（在此记录本论文为何纳入课题、核心引用点与后续复核结论。）",
+    "",
+    "## 档案结构",
+    "",
+    "- `paper.pdf`：论文原文（只读，绝不覆盖）",
+    "- `record.json`：元数据、核验证据、`readingHistory` 与 `linkedRuns`",
+    "- `report-ai.md`：核心论文 AI 精读报告",
+    "- `report-human.md`：人类笔记（对 AI 严格只读）",
+    ...PAPER_WORKSPACE_SUBDIRS.map((s) => `- \`${s.name}/\`：${s.purpose}`),
+    "",
+    "## 分诊与演进记录",
+    "",
+    formatTriageLine(reading),
+    "",
+  ].join("\n");
+}
+
+function appendTriageToPaperReadme(existing: string, reading: LiteratureReading): string {
+  const line = formatTriageLine(reading);
+  const normalized = existing.replace(/\r\n/g, "\n");
+  const headingRe = /^##\s+分诊与演进记录\s*$/m;
+  const match = headingRe.exec(normalized);
+  if (match) {
+    const afterStart = match.index + match[0].length;
+    const rest = normalized.slice(afterStart);
+    const nextHeading = /\n(?=##\s+)/.exec(rest);
+    if (nextHeading) {
+      const insertAt = afterStart + nextHeading.index;
+      const before = normalized.slice(0, insertAt).replace(/\s+$/, "");
+      const after = normalized.slice(insertAt).replace(/^\n+/, "");
+      return `${before}\n${line}\n\n${after}`;
+    }
+    return `${normalized.replace(/\s+$/, "")}\n${line}\n`;
+  }
+  return `${normalized.replace(/\s+$/, "")}\n\n## 分诊与演进记录\n\n${line}\n`;
+}
+
+/** 整批先校验目标，再逐份比对原文并原子写入。只替换显式决定，追加 readingHistory 并温和确保 README.md。 */
 export async function triage(root: string, input: unknown) {
   const rows = z.array(decision).min(1).parse(input);
   if (new Set(rows.map(r => r.key)).size !== rows.length)
@@ -202,11 +275,41 @@ export async function triage(root: string, input: unknown) {
       const reading: LiteratureReading = {
         depth, decidedAt, ...(note ? { note } : {}), ...(run ? { decidedInRun: run } : {}),
       };
-      updates.push({ key, reading, target, raw, content: json({ ...record, reading }) });
+      const existingHistory = Array.isArray(record.readingHistory)
+        ? (record.readingHistory as ReadingHistoryEntry[])
+        : [];
+      const historyEntry: ReadingHistoryEntry = {
+        depth,
+        decidedAt,
+        ...(note ? { note } : {}),
+        ...(run ? { decidedInRun: run } : {}),
+      };
+      const readingHistory = [...existingHistory, historyEntry];
+      const readmeTarget = await within(root, entry.directory, "README.md");
+      const dirExists = await fs.stat(path.dirname(readmeTarget)).then(s => s.isDirectory(), () => false);
+      const existingReadme = dirExists ? await readOptional(readmeTarget) : null;
+      const nextReadme = dirExists
+        ? (existingReadme === null
+            ? buildPaperReadmeTemplate(key, record, reading)
+            : appendTriageToPaperReadme(existingReadme, reading))
+        : null;
+      updates.push({
+        key,
+        reading,
+        target,
+        raw,
+        content: json({ ...record, reading, readingHistory }),
+        readmeTarget,
+        existingReadme,
+        nextReadme,
+      });
     }
     const results = [];
-    for (const { key, reading, target, raw, content } of updates) {
+    for (const { key, reading, target, raw, content, readmeTarget, existingReadme, nextReadme } of updates) {
       await atomic(target, content, raw);
+      if (nextReadme !== null) {
+        await atomic(readmeTarget, nextReadme, existingReadme);
+      }
       results.push({ key, reading });
     }
     return { updated: results.length, results };

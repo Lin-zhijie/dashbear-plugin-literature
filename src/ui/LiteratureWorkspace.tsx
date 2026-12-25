@@ -1261,12 +1261,17 @@ export const LiteratureWorkspace: React.FC<LiteratureWorkspaceProps> = ({
                         </span>
                       </td>
                       <td>
-                        <div className="literature-paper-title">{entry.name || entry.key}</div>
-                        <div className="literature-paper-summary">{entry.summary || "尚无简介"}</div>
+                        <div className="literature-paper-title" title={entry.name || entry.key}>{entry.name || entry.key}</div>
+                        <div className="literature-paper-summary" title={entry.summary || undefined}>{entry.summary || "尚无简介"}</div>
                       </td>
                       <td>
-                        <div>{entry.keyInfo.venue || "—"}</div>
-                        <div style={{ fontSize: 11.5, color: "var(--muted)" }}>
+                        <div className="literature-paper-venue" title={entry.keyInfo.venue || undefined}>
+                          {entry.keyInfo.venue || "—"}
+                        </div>
+                        <div
+                          className="literature-paper-year"
+                          title={[entry.keyInfo.year ?? "—", ...(entry.groupNames ?? [])].join(" · ")}
+                        >
                           {entry.keyInfo.year ?? "—"} {entry.groupNames?.join(" · ")}
                         </div>
                       </td>

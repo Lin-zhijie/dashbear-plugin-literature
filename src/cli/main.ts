@@ -379,9 +379,28 @@ async function main(): Promise<Record<string, unknown>> {
       const { record } = paper.looseFile
         ? { record: null }
         : await recordAt(root, paper);
+      const existsAt = async (rel: string, kind: "file" | "dir") => {
+        try {
+          const stat = await fs.lstat(path.join(root, rel));
+          if (stat.isSymbolicLink()) return false;
+          return kind === "file" ? stat.isFile() : stat.isDirectory();
+        } catch {
+          return false;
+        }
+      };
+      const workspaceDir = paper.looseFile ? null : paper.directory;
+      const readmePath = workspaceDir ? `${workspaceDir}/README.md` : null;
+      const readmeExists = readmePath ? await existsAt(readmePath, "file") : false;
+      const extractsExists = workspaceDir ? await existsAt(`${workspaceDir}/extracts`, "dir") : false;
+      const evidenceExists = workspaceDir ? await existsAt(`${workspaceDir}/evidence`, "dir") : false;
       return {
         paper,
         record,
+        workspaceDir,
+        readmePath,
+        readmeExists,
+        extractsExists,
+        evidenceExists,
         ...(paper.reference
           ? {
               source: await resolveReference(record?.material).catch(
