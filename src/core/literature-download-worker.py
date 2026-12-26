@@ -105,9 +105,17 @@ EXTRACT_LINKS = r"""() => {
     try {
         const baseObj = new URL(document.baseURI);
         if (/(?:^|\.)ieeexplore\.ieee\.org$/i.test(baseObj.hostname)) {
-            const arMatch = /\/(?:abstract\/)?document\/(\d+)(?:[/?#]|$)/i.exec(baseObj.pathname);
-            if (arMatch && arMatch[1]) {
-                add('https://ieeexplore.ieee.org/stamp/stamp.jsp?tp=&arnumber=' + arMatch[1], 95);
+            const docMatch = /\/(?:abstract\/)?document\/(\d+)(?:[/?#]|$)/i.exec(baseObj.pathname);
+            let ar = docMatch && docMatch[1] ? docMatch[1] : null;
+            if (!ar && /\/stamp\/stamp\.jsp$/i.test(baseObj.pathname)) {
+                const qAr = (baseObj.searchParams.get('arnumber') || '').trim();
+                if (/^\d+$/.test(qAr)) ar = qAr;
+            }
+            if (ar) {
+                add('https://ieeexplore.ieee.org/stampPDF/getPDF.jsp?tp=&arnumber=' + ar, 98);
+                if (!/\/stamp\/stamp\.jsp$/i.test(baseObj.pathname)) {
+                    add('https://ieeexplore.ieee.org/stamp/stamp.jsp?tp=&arnumber=' + ar, 95);
+                }
             }
         }
     } catch (_) {}

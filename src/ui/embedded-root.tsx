@@ -5,6 +5,7 @@
  * 并把插件内的导航动作上抛给宿主统一历史栈。
  */
 
+import { isImeComposing } from "./ime.js";
 import { watchDocumentSelection } from "@dashbear/document-kit";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
@@ -31,6 +32,13 @@ function applyTheme(theme: string, accent: string): void {
   else delete root.dataset.theme;
   if (accent) root.dataset.accent = accent;
   else delete root.dataset.accent;
+}
+
+// 首帧零闪烁：宿主把主题写进 iframe URL，这里在 React 挂载前就同步上色，
+// 不必等 init 握手。index.html 的内联脚本已先行设置，这里是同一取值的兜底。
+// 仅嵌入态执行：独立态的主题来自本机保存的选择，不能被 URL 缺省值清掉。
+if (new URLSearchParams(window.location.search).get("mode") === "embedded") {
+  applyTheme(readQueryFlag("theme") ?? "", readQueryFlag("accent") ?? "");
 }
 
 export const LiteratureEmbeddedRoot: React.FC = () => {
@@ -118,6 +126,8 @@ export const LiteratureEmbeddedRoot: React.FC = () => {
       });
     };
     const onKeyDown = (event: KeyboardEvent) => {
+      // 输入法组字期间的按键归输入法，不能当作导航或快捷键。
+      if (isImeComposing(event)) return;
       if (event.altKey && event.key === "ArrowLeft") {
         event.preventDefault();
         bridge.emit("history-trigger", { direction: "back", source: "dom-keyboard" });

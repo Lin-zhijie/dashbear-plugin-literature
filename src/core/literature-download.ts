@@ -283,12 +283,17 @@ export function deriveSiteAdapterCandidates(
     });
   }
 
-  // 2. IEEE Xplore：落地页 /document/<arnumber> 直接置顶 /stamp/stamp.jsp?tp=&arnumber=<arnumber>
-  if (/(?:^|\.)ieeexplore\.ieee\.org$/i.test(parsed.hostname)) {
-    const arMatch = /\/(?:abstract\/)?document\/(\d+)(?:[/?#]|$)/i.exec(parsed.pathname);
-    if (arMatch?.[1]) {
+  // 2. IEEE Xplore：落地页 /document/<arnumber> 或 stamp.jsp 优先直取 stampPDF/getPDF.jsp（仅 GET，避免 WAF 202 与多余壳页跳转）
+  const ieeeArnumber = extractIeeeArnumberFromUrl(pageUrl);
+  if (ieeeArnumber) {
+    candidates.push({
+      url: `https://ieeexplore.ieee.org/stampPDF/getPDF.jsp?tp=&arnumber=${ieeeArnumber}`,
+      priority: 98,
+      adapter: "ieee-stamp-pdf",
+    });
+    if (!/\/stamp\/stamp\.jsp$/i.test(parsed.pathname)) {
       candidates.push({
-        url: `https://ieeexplore.ieee.org/stamp/stamp.jsp?tp=&arnumber=${arMatch[1]}`,
+        url: `https://ieeexplore.ieee.org/stamp/stamp.jsp?tp=&arnumber=${ieeeArnumber}`,
         priority: 95,
         adapter: "ieee-stamp",
       });
@@ -308,6 +313,37 @@ export function deriveSiteAdapterCandidates(
   }
 
   return candidates;
+}
+
+export function extractIeeeArnumberFromUrl(rawUrl: string): string | null {
+  try {
+    const parsed = new URL(rawUrl);
+    if (!/(?:^|\.)ieeexplore\.ieee\.org$/i.test(parsed.hostname)) return null;
+    if (/\/stampPDF\/getPDF\.jsp$/i.test(parsed.pathname)) return null;
+    const docMatch = /\/(?:abstract\/)?document\/(\d+)(?:[/?#]|$)/i.exec(parsed.pathname);
+    if (docMatch?.[1]) return docMatch[1];
+    if (/\/stamp\/stamp\.jsp$/i.test(parsed.pathname)) {
+      const ar = parsed.searchParams.get("arnumber")?.trim();
+      if (ar && /^\d+$/.test(ar)) return ar;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+export function isIeeeFastPathUrl(rawUrl: string): boolean {
+  try {
+    const parsed = new URL(rawUrl);
+    if (/(?:^|\.)ieeexplore\.ieee\.org$/i.test(parsed.hostname)) return true;
+    if (/^(?:dx\.)?doi\.org$/i.test(parsed.hostname)) {
+      const decodedPath = decodeURIComponent(parsed.pathname).replace(/^\/+/, "");
+      return /^10\.1109\//i.test(decodedPath);
+    }
+    return false;
+  } catch {
+    return false;
+  }
 }
 
 export function extractPmcIdFromUrl(rawUrl: string): string | null {
@@ -849,6 +885,16 @@ async function runHttpDownload(
       const isWaf202 = response.status === 202 && (buffer.length < 1024 || wafAction === "challenge" || wafAction === "captcha");
       const html = buffer.toString("utf8");
       if (isWaf202 || wafAction === "challenge" || wafAction === "captcha" || detectVerificationPageFromHtml(html)) {
+        // IEEE Xplore 落地页（/document/<arnumber>）常返回 AWS WAF HTTP 202，
+        // 但其官方直出 PDF 端点 stampPDF/getPDF.jsp 在机构 IP 下可直接 GET 获取（不绕过任何验证码）。
+        const ieeeArnumber = extractIeeeArnumberFromUrl(lastFinalUrl);
+        if (ieeeArnumber) {
+          const directPdfUrl = `https://ieeexplore.ieee.org/stampPDF/getPDF.jsp?tp=&arnumber=${ieeeArnumber}`;
+          if (!visited.has(directPdfUrl)) {
+            pending.unshift({ url: directPdfUrl, referer: lastFinalUrl });
+            continue;
+          }
+        }
         verificationBlocked = true;
         const host = (() => {
           try { return new URL(lastFinalUrl).hostname; } catch { return "target host"; }
@@ -1046,6 +1092,23 @@ export async function downloadLiteraturePdf(
   const runSingleAttempt = async (targetUrl: string): Promise<DownloadLiteratureResult> => {
     if (engine === "http") {
       return runHttpDownload(targetUrl, resolvedOutput, fetchFn, maxCandidates, timeoutSeconds, useSystemProxy, command.expect);
+    }
+
+    // auto 模式下对 IEEE DOI / ieeexplore URL 优先尝试纯 HTTP 快路径（302 提取 arnumber 直取 stampPDF/getPDF.jsp），
+    // 校园网直连通常 1-2s 完成，失败时平滑回退到浏览器引擎。
+    if (engine === "auto" && isIeeeFastPathUrl(targetUrl)) {
+      const httpFast = await runHttpDownload(
+        targetUrl,
+        resolvedOutput,
+        fetchFn,
+        maxCandidates,
+        Math.min(timeoutSeconds, 30),
+        useSystemProxy,
+        command.expect,
+      );
+      if (httpFast.manifest.downloadStatus === "downloaded") {
+        return httpFast;
+      }
     }
 
     let workerPath = runtime.workerPath ?? defaultWorkerPath;
@@ -1513,25 +1576,83 @@ function decodePdfHexString(hex: string): string {
 }
 
 function extractTextFromPdfContentStream(streamText: string, decode: (font: string, hex: string) => string | null): string {
-  const chunks: string[] = [];
+  const hasPositionOps = /\b(?:Tm|Td|TD|T\*)\b/.test(streamText);
+  const lines: string[] = [];
+  let cur = "";
+  let curY: number | null = null;
   let font = "";
-  // 保持 Tj、TJ 与 Tf 的原始顺序，否则字体变化和作者所在行都会错位。
-  for (const token of streamText.matchAll(/\/([^\s/]+)\s+[-.\d]+\s+Tf|\(((?:\\.|[^\\()])*)\)\s*Tj|<([\da-fA-F\s]+)>\s*Tj|\[([^\]]*)\]\s*TJ/g)) {
-    if (token[1]) { font = token[1]; continue; }
+
+  const flushLine = () => {
+    const trimmed = cur.trim();
+    if (trimmed) lines.push(trimmed);
+    cur = "";
+  };
+  const appendChunk = (text: string) => {
+    if (!text) return;
+    if (!hasPositionOps) {
+      lines.push(text);
+      return;
+    }
+    if (cur.length > 0 && /[,;:]$/.test(cur) && /^[^\s,;:.)\]]/.test(text)) {
+      cur += " ";
+    }
+    cur += text;
+  };
+
+  // 保持 BT、Tf、Tm、Td/TD、T*、Tj/' 与 TJ 的原始顺序，按真实基线合并同行逐词片段（如 Acrobat Capture / 早期扫描 PDF），
+  // 同时对不含定位算子的极简 PDF 保持原有逐 Tj 换行行为。
+  const tokenRe = /\bBT\b|\/([^\s/]+)\s+[-.\d]+\s+Tf\b|(?:-?\d+(?:\.\d+)?\s+){5}(-?\d+(?:\.\d+)?)\s+Tm\b|-?\d+(?:\.\d+)?\s+(-?\d+(?:\.\d+)?)\s+(?:Td|TD)\b|\bT\*|\(((?:\\.|[^\\()])*)\)\s*(Tj|')|<([\da-fA-F\s]+)>\s*(Tj|')|\[([^\]]*)\]\s*TJ\b/g;
+  for (const token of streamText.matchAll(tokenRe)) {
+    if (token[0] === "BT") {
+      if (hasPositionOps) {
+        flushLine();
+        curY = null;
+      }
+      continue;
+    }
+    if (token[1]) {
+      font = token[1];
+      continue;
+    }
+    if (token[2] !== undefined) {
+      const nextY = Number(token[2]);
+      if (cur.trim() && curY !== null && Math.abs(nextY - curY) > 2.0) {
+        flushLine();
+      }
+      curY = nextY;
+      continue;
+    }
+    if (token[3] !== undefined) {
+      const ty = Number(token[3]);
+      if (Math.abs(ty) > 0.2) {
+        flushLine();
+        if (curY !== null) curY += ty;
+      }
+      continue;
+    }
+    if (token[0] === "T*") {
+      flushLine();
+      continue;
+    }
     const hex = (s: string) => decode(font, s) ?? decodePdfHexStringRaw(s);
-    if (token[2] !== undefined) chunks.push(decodePdfLiteralStringRaw(token[2]));
-    else if (token[3]) chunks.push(hex(token[3]));
-    else if (token[4]) {
+    if (token[4] !== undefined) {
+      if (token[5] === "'") flushLine();
+      appendChunk(decodePdfLiteralStringRaw(token[4]));
+    } else if (token[6] !== undefined) {
+      if (token[7] === "'") flushLine();
+      appendChunk(hex(token[6]));
+    } else if (token[8] !== undefined) {
       let line = "";
-      for (const m of token[4].matchAll(/\(((?:\\.|[^\\()])*)\)|<([\da-fA-F\s]+)>|(-?\d+(?:\.\d+)?)/g)) {
+      for (const m of token[8].matchAll(/\(((?:\\.|[^\\()])*)\)|<([\da-fA-F\s]+)>|(-?\d+(?:\.\d+)?)/g)) {
         if (m[1] !== undefined) line += decodePdfLiteralStringRaw(m[1]);
         else if (m[2]) line += hex(m[2]);
         else if (Number(m[3]) <= -120) line += " ";
       }
-      chunks.push(line);
+      appendChunk(line);
     }
   }
-  return cleanPdfDecodedText(chunks.join("\n")).replace(/[ \t]+/g, " ").trim();
+  flushLine();
+  return cleanPdfDecodedText(lines.join("\n")).replace(/[ \t]+/g, " ").trim();
 }
 
 const BOGUS_PDF_TITLE_RE = /\.(?:eps|ai|png|jpe?g|tiff?|svg|psd|pdf|vsd)$/i;
@@ -1717,6 +1838,18 @@ export function extractPdfTextAndMetadata(buffer: Buffer) {
     addArxiv(arxivDoi(doi)?.normalized, source + ":arxiv-doi");
   }
   for (const field of ["doi", "DOI", "Doi"]) addDoi(extractPdfDictField(info, field), "info");
+  // IEEE Xplore 等出版商常把官方 DOI 放在 /Info /Subject（如 "Venue;2005;1; ;10.1109/INFCOM.2005.1497898"）
+  const infoSubject = extractPdfDictField(info, "Subject");
+  if (infoSubject) {
+    const subjectDois = [...new Set(
+      [...infoSubject.matchAll(/\b(10\.\d{4,9}\/[^\s;"'<>()[\]]+)/gi)]
+        .map(m => normalizeDoi(m[1]))
+        .filter((d): d is string => !!d),
+    )];
+    if (subjectDois.length === 1) {
+      addDoi(subjectDois[0]!, "info:subject");
+    }
+  }
   for (const field of ["arXivID", "arxiv_id", "arXivId"]) addArxiv(extractPdfDictField(info, field), "info");
   const title = extractPdfDictField(info, "Title");
   const infoTitle = isPlausiblePdfTitle(title) ? title : null;

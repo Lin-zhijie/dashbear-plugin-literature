@@ -1,22 +1,17 @@
 /* 文献台插件 Shared Component Styles — Magpie & Alma Quiet Surface */
 
-.literature-embedded-root { height: 100vh; min-height: 0; }
-@media (max-width: 940px) {
-  .literature-embedded-root .literature-toolbar { flex-wrap: wrap; gap: 6px; }
-  .literature-embedded-root .literature-toolbar-actions,
-  .literature-embedded-root .literature-reader-tabs,
-  .literature-embedded-root .literature-reader-tabs > div { flex-wrap: wrap; }
-  .literature-embedded-root .literature-briefings-wrap { grid-template-columns: 180px minmax(0, 1fr); }
-  .literature-embedded-root .literature-reader-head { max-height: 28vh; overflow: auto; }
+/* 遮罩：与共享基础样式 .db-modal-backdrop 同一取值，集中成令牌，避免散落的硬编码色。 */
+:root {
+  --scrim: rgba(0, 0, 0, 0.42);
 }
-@media (max-width: 680px) {
-  .literature-embedded-root .literature-title { display: none; }
-  .literature-embedded-root .literature-filter-bar { max-height: 16vh; overflow: auto; padding: 6px 10px; }
-  .literature-embedded-root :is(.literature-briefings-wrap, .literature-browse-wrap:not(.collapsed)) {
-    grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: minmax(0, 1fr) minmax(0, 4fr);
-    padding: 6px 10px;
-  }
+
+.literature-embedded-root { height: 100vh; min-height: 0; }
+.literature-embedded-waiting {
+  height: 100vh;
+  display: grid;
+  place-items: center;
+  color: var(--muted);
+  font-size: 13px;
 }
 
 .literature-root {
@@ -26,14 +21,22 @@
   min-height: 0;
   background: var(--bg);
   color: var(--fg);
+  /* 响应式一律按插件内容区宽度判断：嵌入态等于 iframe 宽，独立态已扣除左侧导航。 */
+  container: lit-root / inline-size;
+}
+.literature-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
 }
 
+/* 顶区：视图切换 · 搜索 · 主操作。嵌入态不再重复宿主顶栏已有的课题名与全局刷新。 */
 .literature-toolbar {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 12px 18px 10px;
+  gap: 10px;
+  padding: 8px 16px;
   border-bottom: 1px solid var(--line-2);
   flex: none;
 }
@@ -43,43 +46,92 @@
   align-items: center;
   gap: 12px;
   min-width: 0;
+  flex: none;
 }
 
 .literature-title {
   margin: 0;
-  font-size: 17px;
+  font-size: 16px;
   font-weight: 650;
   letter-spacing: -0.015em;
   white-space: nowrap;
+}
+/* 嵌入态的课题名与宿主顶栏重复：视觉上隐藏，保留给读屏作为页面标题。 */
+.literature-embedded-root .literature-title {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.literature-search {
+  flex: 1 1 200px;
+  min-width: 0;
+  max-width: 420px;
+  height: 30px;
+  margin-left: auto;
 }
 
 .literature-toolbar-actions {
   display: flex;
   align-items: center;
   gap: 6px;
+  flex: none;
 }
+.literature-toolbar-actions .db-btn { flex: none; }
 
+.lit-more { position: relative; flex: none; }
+.lit-more-menu {
+  position: absolute;
+  top: calc(100% + 4px);
+  right: 0;
+  z-index: 20;
+  min-width: 168px;
+  padding: 4px;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  border-radius: var(--r-md);
+  border: 1px solid var(--line);
+  background: var(--pop-bg);
+  box-shadow: var(--shadow);
+  backdrop-filter: blur(12px);
+}
+.lit-more-item {
+  height: 30px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: var(--fg);
+  font-size: 12.5px;
+  text-align: left;
+  white-space: nowrap;
+}
+.lit-more-item:hover:not(:disabled) { background: var(--pill); }
+.lit-more-item:disabled { color: var(--muted); }
+
+/* 筛选条：待下载、轮次、材料、排序与统计。放不下时整组换行，控件本身不被挤压。 */
 .literature-filter-bar {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 8px;
-  padding: 10px 18px;
+  gap: 6px 8px;
+  padding: 6px 16px;
   border-bottom: 1px solid var(--line-2);
   flex: none;
 }
 
-.literature-filter-bar .db-search-box {
-  flex: 1;
-  min-width: 220px;
-  max-width: 400px;
-  height: 30px;
-}
+.literature-filter-bar .db-btn,
+.literature-filter-bar .db-select { flex: none; }
 
 .literature-filter-bar .db-select {
-  height: 30px;
-  min-height: 30px;
-  padding: 0 24px 0 10px;
+  height: 28px;
+  min-height: 28px;
+  padding: 0 24px 0 8px;
   line-height: 1.25;
   box-sizing: border-box;
 }
@@ -89,6 +141,9 @@
   font-size: 12px;
   color: var(--muted);
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
 }
 
 .literature-issues-strip {
@@ -97,11 +152,17 @@
   gap: 8px;
   padding: 7px 18px;
   background: var(--amber-soft);
-  color: var(--amber);
+  color: color-mix(in srgb, var(--amber) 80%, var(--fg));
   font-size: 12px;
   border-bottom: 1px solid var(--line-2);
   flex: none;
 }
+
+/* 小字号语义徽标：主台 --green / --red / --amber 在浅色语义底上不足 4.5:1，
+   用同色相深墨水保证可读（暗色下与 --fg 混合后自动提亮），不引入新的硬编码色。 */
+.literature-root .db-pill.green { color: color-mix(in srgb, var(--green) 70%, var(--fg)); }
+.literature-root .db-pill.red { color: color-mix(in srgb, var(--red) 70%, var(--fg)); }
+.literature-root .db-pill.amber { color: color-mix(in srgb, var(--amber) 80%, var(--fg)); }
 
 /* Catalog View */
 .literature-catalog-wrap {
@@ -109,16 +170,25 @@
   min-height: 0;
   display: flex;
   flex-direction: column;
-  padding: 12px 18px 16px;
-  gap: 10px;
+  padding: 10px 16px 14px;
+  gap: 8px;
   overflow: hidden;
+  container: lit-cat / inline-size;
+}
+
+.literature-cat-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  flex: none;
 }
 
 .literature-cat-strip {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
-  flex: none;
+  min-width: 0;
 }
 
 .literature-cat-chip {
@@ -132,6 +202,8 @@
   background: var(--card);
   color: var(--fg-2);
   font-size: 12px;
+  white-space: nowrap;
+  flex: none;
   transition: background 0.14s var(--ease), border-color 0.14s var(--ease);
 }
 .literature-cat-chip:hover {
@@ -145,6 +217,24 @@
 }
 .literature-cat-chip span {
   font-size: 11px;
+  color: var(--muted);
+}
+
+.literature-empty-corpus { gap: 10px; }
+.literature-empty-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+  margin-top: 4px;
+}
+.literature-empty-actions .db-btn { flex: none; }
+
+.literature-paper-dash { color: var(--muted); }
+.literature-paper-compact {
+  display: none;
+  margin-top: 3px;
+  font-size: 11.5px;
   color: var(--muted);
 }
 
@@ -504,7 +594,7 @@
   flex: 1;
   min-height: 0;
   position: relative;
-  container-type: inline-size;
+  container: lit-lib / inline-size;
 }
 .lit-library-layout > :first-child { min-width: 0; }
 .lit-tree {
@@ -539,26 +629,71 @@
   text-align: left;
   padding: 0;
 }
-.lit-disclose { flex: 0 0 16px; text-align: center; color: var(--muted); }
+.lit-disclose { flex: 0 0 24px; text-align: center; color: var(--muted); }
 button.lit-disclose { height: 30px; }
 .lit-disclose .db-chevron { margin-inline: 0; }
 .lit-tree-link { flex: 1; padding: 8px 9px 8px 2px; min-width: 0; }
 .lit-tree-link span { overflow-wrap: anywhere; }
 .lit-tree-link small { margin-left: auto; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
 .lit-library-layout input[type="checkbox"] { accent-color: var(--accent); cursor: pointer; }
-.lit-export { flex: none; flex-wrap: wrap; font-size: 12px; color: var(--muted); min-height: 30px; }
-.lit-export .db-select { margin-left: auto; min-height: 28px; height: 28px; padding-block: 0; }
-@container (max-width: 850px) {
+.lit-export { flex: none; flex-wrap: wrap; font-size: 12px; color: var(--muted); min-height: 26px; }
+.lit-export .db-btn { flex: none; }
+.literature-cat-row .lit-export { margin-left: auto; }
+.lit-export .db-select { margin-left: auto; min-height: 26px; height: 26px; padding-block: 0; }
+
+/* 窄窗：按插件内容区宽度逐级收起次要信息，正文与标题优先。 */
+@container lit-root (max-width: 940px) {
+  .literature-toolbar { flex-wrap: wrap; row-gap: 6px; }
+  /* 独立态标题在窄窗让位给搜索与操作；侧栏已有「文献台」入口。 */
+  .literature-title { display: none; }
+  .literature-search { flex-basis: 160px; }
+  .literature-toolbar-actions,
+  .literature-reader-tabs,
+  .literature-reader-tabs > div { flex-wrap: wrap; }
+  .literature-briefings-wrap { grid-template-columns: 180px minmax(0, 1fr); }
+  .literature-reader-head { max-height: 28vh; overflow: auto; }
+}
+@container lit-root (max-width: 760px) {
+  .literature-summary-extra { display: none; }
+}
+@container lit-root (max-width: 680px) {
+  .literature-search { order: 3; flex: 1 1 100%; max-width: none; margin-left: 0; }
+  .literature-filter-bar { padding: 6px 10px; }
+  .literature-summary-stat { margin-left: 0; white-space: normal; }
+  :is(.literature-briefings-wrap, .literature-browse-wrap:not(.collapsed)) {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr) minmax(0, 4fr);
+    padding: 6px 10px;
+  }
+}
+@container lit-lib (max-width: 850px) {
   .lit-tree { width: 178px; }
   .literature-browse-wrap:not(.collapsed) { grid-template-columns: 200px minmax(0, 1fr); }
 }
-
-@container (max-width: 650px) {
-  .lit-tree { position: absolute; inset: 0 0 0 auto; z-index: 3; box-shadow: -5px 0 20px #0001; }
+@container lit-lib (max-width: 650px) {
+  .lit-tree {
+    position: absolute;
+    inset: 0 0 0 auto;
+    z-index: 3;
+    box-shadow: -6px 0 18px color-mix(in srgb, var(--fg) 10%, transparent);
+  }
+}
+@container lit-lib (max-width: 620px) {
+  .literature-browse-wrap:not(.collapsed) { grid-template-columns: 168px minmax(0, 1fr); }
+}
+/* 列表放不下时隐藏轮次与场馆列，年份、场馆、角色并入标题下方的一行。 */
+@container lit-cat (max-width: 720px) {
+  .literature-table { min-width: 0; }
+  .literature-table :is(col, th, td):nth-child(2),
+  .literature-table :is(col, th, td):nth-child(5) { display: none; }
+  .literature-paper-compact { display: block; }
+}
+@container lit-cat (max-width: 520px) {
+  .literature-table :is(col, th, td):nth-child(3) { display: none; }
 }
 .literature-table :is(th,td):first-child { text-align: center; padding-inline: 4px; }
 
-.literature-embedded-root .db-prose ::selection { background-color: rgba(49, 148, 255, .28); }
+.literature-embedded-root .db-prose ::selection { background-color: color-mix(in srgb, var(--blue) 28%, transparent); }
 
 /* 分诊属于当前论文，窄窗下允许输入框与操作换行。 */
 .literature-reading-choice {

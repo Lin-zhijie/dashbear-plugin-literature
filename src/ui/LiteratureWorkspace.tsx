@@ -7,6 +7,7 @@ import type { LiteratureBriefingEntry, LiteratureBriefingsScan } from "../core/l
 import type { LiteratureCorpusEntry, LiteratureCorpusScan } from "../domain/literature-corpus.js";
 import { clickedMarkdownHref, MarkdownEditor, MarkdownReader, PdfReader, resolveDocumentPath } from "@dashbear/document-kit";
 import { documentPath, literatureImages } from "./documents.js";
+import { isConfirmEnter, isImeComposing } from "./ime.js";
 import "./literature.css";
 import { LibraryPanel } from "./LibraryPanel.js";
 import type { Catalog } from "../library/catalog.js";
@@ -86,7 +87,13 @@ function ReadingChoice({ paper, bridge, refresh }: {
       <option value="excluded">偏题排除</option>
     </select>
     <input aria-label="分诊说明" value={note} disabled={saving} placeholder="一句话定位或理由"
-      onChange={e => setNote(e.target.value)} />
+      onChange={e => setNote(e.target.value)}
+      onKeyDown={e => {
+        // 回车即保存；输入法组字时的回车只确认候选字。
+        if (!isConfirmEnter(e)) return;
+        e.preventDefault();
+        if (!saving && depth && !(depth === paper.reading?.depth && note.trim() === (paper.reading.note ?? ""))) void save();
+      }} />
     <button type="button" className="db-btn sm" disabled={saving || !depth ||
       (depth === paper.reading?.depth && note.trim() === (paper.reading.note ?? ""))}
       onClick={() => void save()}>{saving ? "保存中…" : "保存分诊"}</button>
@@ -197,6 +204,120 @@ function pendingLabel(entry: LiteratureCorpusEntry) {
   }
 }
 
+type MoreItem = { label: string; onSelect: () => void; disabled?: boolean };
+
+/** 嵌入态把低频操作收进「更多」菜单，独立态仍直接平铺按钮。 */
+function MoreMenu({ items }: { items: MoreItem[] }) {
+  const [open, setOpen] = useState(false);
+  const box = useRef<HTMLDivElement>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const menu = useRef<HTMLDivElement>(null);
+  const close = (restoreFocus: boolean) => {
+    setOpen(false);
+    if (restoreFocus) trigger.current?.focus();
+  };
+  useEffect(() => {
+    if (!open) return;
+    // 打开后焦点进入第一项；关闭时回到触发按钮，键盘用户不会丢焦点。
+    menu.current?.querySelector<HTMLButtonElement>("button:not(:disabled)")?.focus();
+    const onDown = (event: MouseEvent) => {
+      if (!box.current?.contains(event.target as Node)) setOpen(false);
+    };
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || isImeComposing(event)) return;
+      event.preventDefault();
+      close(true);
+    };
+    document.addEventListener("mousedown", onDown);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("mousedown", onDown);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [open]);
+  const onMenuKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
+    if (isImeComposing(event)) return;
+    if (event.key === "Tab") {
+      event.preventDefault();
+      close(true);
+      return;
+    }
+    const buttons = [...(menu.current?.querySelectorAll<HTMLButtonElement>("button:not(:disabled)") ?? [])];
+    if (!buttons.length) return;
+    const index = buttons.indexOf(document.activeElement as HTMLButtonElement);
+    const next = event.key === "ArrowDown" ? buttons[(index + 1) % buttons.length]
+      : event.key === "ArrowUp" ? buttons[(index - 1 + buttons.length) % buttons.length]
+      : event.key === "Home" ? buttons[0]
+      : event.key === "End" ? buttons[buttons.length - 1]
+      : null;
+    if (!next) return;
+    event.preventDefault();
+    next.focus();
+  };
+  return (
+    <div className="lit-more" ref={box}>
+      <button
+        type="button"
+        className="db-icon-btn"
+        ref={trigger}
+        aria-haspopup="menu"
+        aria-expanded={open}
+        aria-label="更多操作"
+        title="更多操作"
+        onClick={() => setOpen(value => !value)}
+      >
+        <span aria-hidden>⋯</span>
+      </button>
+      {open && (
+        <div className="lit-more-menu" role="menu" aria-label="更多操作" ref={menu} onKeyDown={onMenuKeyDown}>
+          {items.map(item => (
+            <button
+              key={item.label}
+              type="button"
+              role="menuitem"
+              className="lit-more-item"
+              disabled={item.disabled}
+              onClick={() => {
+                close(true);
+                item.onSelect();
+              }}
+            >
+              {item.label}
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/**
+ * 自绘弹层的键盘与焦点约定：打开时把焦点移进弹层，Esc 关闭（输入法组字时不误关），
+ * 关闭后焦点回到触发控件。背景内容由调用方置为 inert，Tab 不会穿透。
+ */
+function useDialog(open: boolean, close: () => void) {
+  const ref = useRef<HTMLDivElement>(null);
+  const closeRef = useRef(close);
+  closeRef.current = close;
+  useEffect(() => {
+    if (!open) return;
+    const opener = document.activeElement as HTMLElement | null;
+    const first = ref.current?.querySelector<HTMLElement>("input, select, textarea, button.primary") ?? ref.current;
+    first?.focus();
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || isImeComposing(event)) return;
+      event.preventDefault();
+      closeRef.current();
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => {
+      window.removeEventListener("keydown", onKey, true);
+      opener?.focus?.();
+    };
+  }, [open]);
+  return ref;
+}
+
 export interface LiteratureNavLocation {
   view: LiteratureViewTab;
   selectedKey: string | null;
@@ -244,16 +365,28 @@ export const LiteratureWorkspace: React.FC<LiteratureWorkspaceProps> = ({
   const [chosen,setChosen]=useState<string[]>([]);
   // 宿主固定对话后，窄阅读区优先保留论文和列表。用户手动展开或收起后尊重其选择。
   const [sidebarChoice,setSidebar]=useState<boolean>();
-  const [narrow,setNarrow]=useState(false);
+  // 以插件内容区的实测宽度判断窄窗：嵌入态等于 iframe 宽，独立态已扣除左侧导航。
+  // 窄窗默认收起分组栏，把宽度还给列表与精读；用户手动展开或收起后尊重其选择。
+  const [rootWidth,setRootWidth]=useState(()=>window.innerWidth);
+  const rootRef=useRef<HTMLDivElement>(null);
   useEffect(()=>{
-    if (!onPageContextChange) return;
-    const media=window.matchMedia("(max-width: 940px)");
-    const sync=()=>setNarrow(media.matches);
+    const el=rootRef.current;
+    if(!el) return;
+    const sync=()=>setRootWidth(Math.round(el.getBoundingClientRect().width));
     sync();
-    media.addEventListener("change",sync);
-    return ()=>media.removeEventListener("change",sync);
-  },[onPageContextChange]);
-  const sidebar=sidebarChoice ?? !(narrow && viewState.view==="browse");
+    const observer=new ResizeObserver(sync);
+    observer.observe(el);
+    return ()=>observer.disconnect();
+  },[]);
+  const narrow=rootWidth<900;
+  const sidebar=sidebarChoice ?? !narrow;
+  // 极窄时默认收起分门别类的论文列表，避免阅读区被挤成细条。
+  const [listTouched,setListTouched]=useState(false);
+  const listCollapsed=viewState.sidebarCollapsed || (rootWidth<620 && !listTouched);
+  const setListCollapsed=(value:boolean)=>{
+    setListTouched(true);
+    updateState({sidebarCollapsed:value});
+  };
   const [checked,setChecked]=useState<Set<string>>(new Set());
   const [preparing,setPreparing]=useState(false);
   const [matchAll,setMatchAll]=useState(false);
@@ -289,6 +422,9 @@ export const LiteratureWorkspace: React.FC<LiteratureWorkspaceProps> = ({
   const [readmeOpen, setReadmeOpen] = useState(false);
   const [readmeContent, setReadmeContent] = useState("");
   const [readmeSyncing, setReadmeSyncing] = useState(false);
+  const readmeDialogRef = useDialog(readmeOpen, () => setReadmeOpen(false));
+  const newBriefingDialogRef = useDialog(newBriefingOpen, () => setNewBriefingOpen(false));
+  const modalOpen = readmeOpen || newBriefingOpen;
 
   // Excel / Windows-style resizable catalog table columns
   const DEFAULT_COL_WIDTHS = { round: 62, category: 78, title: 290, venue: 150, materials: 156 };
@@ -418,6 +554,11 @@ export const LiteratureWorkspace: React.FC<LiteratureWorkspaceProps> = ({
     return ()=>{generation.current++;};
   },[scopeId,loadAll]);
   const entries = scan?.entries ?? [];
+  const embedded = bridge.mode === "embedded";
+  // 空语料与加载中不裸露筛选、分类、导出与分组：先给行动入口，有内容再给工具。
+  const corpusLoading = scan === null && !error;
+  const corpusEmpty = scan !== null && entries.length === 0;
+  const showFilters = viewState.view !== "briefings" && !corpusLoading && !corpusEmpty;
   const briefingEntries = reports && "entries" in reports ? reports.entries : null;
   const openRequest = openObjectRequest && openObjectRequest.seq > handledOpenSeq ? openObjectRequest : null;
   const openClassification = openRequest ? classifyLiteratureOpenObjectRequest(openRequest) : null;
@@ -468,7 +609,7 @@ export const LiteratureWorkspace: React.FC<LiteratureWorkspaceProps> = ({
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const tag = (e.target as HTMLElement | null)?.tagName;
-      if (e.key === "/" && tag !== "INPUT" && tag !== "TEXTAREA" && tag !== "SELECT") {
+      if (e.key === "/" && !isImeComposing(e) && tag !== "INPUT" && tag !== "TEXTAREA" && tag !== "SELECT") {
         e.preventDefault();
         searchInputRef.current?.focus();
       }
@@ -1002,12 +1143,22 @@ export const LiteratureWorkspace: React.FC<LiteratureWorkspaceProps> = ({
     pageContextCallbackRef.current?.(null);
   }, []);
 
+  const copyMaterialLink = async () => {
+    if (!pageContext) return;
+    try {
+      const page = viewState.docTab === "pdf" && selectedEntry?.files.pdf ? activePdfPage : null;
+      await navigator.clipboard.writeText(literatureObjectLink(pageContext, page));
+      bridge.ui.toast("已复制材料链接", "success");
+    } catch { bridge.ui.toast("无法写入剪贴板", "error"); }
+  };
+
   return (
-    <div className="literature-root" data-testid="literature-workspace">
+    <div className="literature-root" data-testid="literature-workspace" ref={rootRef}>
       {panel&&scan&&<LibraryPanel key={scopeId} scan={scan} bridge={bridge} start={panel} close={()=>setPanel(null)} refresh={()=>void loadAll(true)}/>}
+      <div className="literature-body" {...(modalOpen ? { inert: true } : {})}>
       <header className="literature-toolbar">
         <div className="literature-toolbar-left">
-          <h1 className="literature-title">{title ?? (bridge.mode === "standalone" ? "DashBear 文献台插件" : "文献台")}</h1>
+          <h1 className="literature-title">{title ?? (embedded ? "文献台" : "DashBear 文献台插件")}</h1>
           <div className="db-seg" role="tablist" aria-label="文献台视图">
             <button
               type="button"
@@ -1040,37 +1191,63 @@ export const LiteratureWorkspace: React.FC<LiteratureWorkspaceProps> = ({
           </div>
         </div>
 
+        {showFilters && (
+          <div className="db-search-box literature-search">
+            <span aria-hidden>⌕</span>
+            <input
+              ref={searchInputRef}
+              value={viewState.search}
+              onChange={e => updateState({ search: e.target.value })}
+              onKeyDown={e => {
+                // 回车结束搜索；输入法组字时的回车只确认候选字，不能让输入框失焦。
+                if (!isConfirmEnter(e)) return;
+                e.preventDefault();
+                e.currentTarget.blur();
+              }}
+              placeholder="搜索标题、要点、作者、场馆、DOI、arXiv"
+              title="按 / 聚焦搜索"
+              aria-label="搜索文献"
+            />
+          </div>
+        )}
+
         <div className="literature-toolbar-actions">
-          {bridge.mode === "embedded" && pageContext && (
-            <button type="button" className="db-btn" onClick={async () => {
-              try {
-                const page = viewState.docTab === "pdf" && selectedEntry?.files.pdf ? activePdfPage : null;
-                await navigator.clipboard.writeText(literatureObjectLink(pageContext, page));
-                bridge.ui.toast("已复制材料链接", "success");
-              } catch { bridge.ui.toast("无法写入剪贴板", "error"); }
-            }}>复制材料链接</button>
-          )}
-          <button className="db-btn primary" disabled={!scan} onClick={()=>setPanel("add")}>＋ 收录论文</button>
-          {viewState.view!=="briefings" && !sidebar && <button className="db-btn" onClick={()=>setSidebar(true)}>展开分组 {chosen.length||""}</button>}
+          {showFilters && !sidebar && <button className="db-btn" title="展开分组导航" onClick={()=>setSidebar(true)}>分组 {chosen.length||""}</button>}
           {viewState.view === "briefings" && (
             <button type="button" className="db-btn primary" onClick={() => setNewBriefingOpen(true)}>
               新建报告
             </button>
           )}
-          <button type="button" className="db-btn" onClick={() => void openReadmeModal()}>
-            语料总览
-          </button>
-          <button type="button" className="db-btn" onClick={() => {void loadAll(false);setBriefRefresh(n=>n+1);}} disabled={loading}>
-            {loading ? "扫描中…" : "刷新"}
-          </button>
+          {!(corpusEmpty && viewState.view === "catalog") && <button className="db-btn primary" disabled={!scan} onClick={()=>setPanel("add")}>＋ 收录论文</button>}
+          {embedded ? (
+            // 宿主顶栏已有课题名、全局刷新与「打开文献台主页」，这里不再重复壳层信息。
+            <MoreMenu items={[
+              { label: "语料总览", onSelect: () => void openReadmeModal() },
+              ...(pageContext ? [{ label: "复制材料链接", onSelect: () => void copyMaterialLink() }] : []),
+              {
+                label: loading ? "扫描中…" : "重新扫描",
+                disabled: loading,
+                onSelect: () => { void loadAll(false); setBriefRefresh(n=>n+1); },
+              },
+            ]} />
+          ) : (
+            <>
+              <button type="button" className="db-btn" onClick={() => void openReadmeModal()}>
+                语料总览
+              </button>
+              <button type="button" className="db-btn" onClick={() => {void loadAll(false);setBriefRefresh(n=>n+1);}} disabled={loading}>
+                {loading ? "扫描中…" : "刷新"}
+              </button>
+            </>
+          )}
         </div>
       </header>
 
-      {viewState.view !== "briefings" && (
+      {showFilters && (
         <div className="literature-filter-bar">
           <button
             type="button"
-            className={`db-btn${pendingOnly ? " primary" : ""}`}
+            className={`db-btn sm${pendingOnly ? " primary" : ""}`}
             disabled={!scan}
             aria-pressed={pendingOnly}
             title="当前筛选范围内，尚无本地 PDF 且未登记外部引用的论文。再次点击显示全部材料。"
@@ -1078,17 +1255,6 @@ export const LiteratureWorkspace: React.FC<LiteratureWorkspaceProps> = ({
           >
             待下载论文 {scan ? progress.pendingDownloads : "…"}
           </button>
-          <div className="db-search-box">
-            <span aria-hidden>⌕</span>
-            <input
-              ref={searchInputRef}
-              value={viewState.search}
-              onChange={e => updateState({ search: e.target.value })}
-              placeholder="搜索标题、要点、作者、场馆、DOI 或 arXiv（按 / 聚焦）"
-              aria-label="搜索文献"
-            />
-          </div>
-
 
           <select
             className="db-select"
@@ -1133,15 +1299,22 @@ export const LiteratureWorkspace: React.FC<LiteratureWorkspaceProps> = ({
           </select>
 
           {pages>1&&viewState.view==="catalog"&&<div className="lit-wrap">
-            <button className="db-btn" disabled={!currentPage} onClick={()=>setPage(currentPage-1)}>上一页</button>
+            <button className="db-btn sm" disabled={!currentPage} onClick={()=>setPage(currentPage-1)}>上一页</button>
             {currentPage+1}/{pages}
-            <button className="db-btn" disabled={currentPage+1>=pages} onClick={()=>setPage(currentPage+1)}>下一页</button></div>}
+            <button className="db-btn sm" disabled={currentPage+1>=pages} onClick={()=>setPage(currentPage+1)}>下一页</button></div>}
           <span className="literature-summary-stat">
             {scan && pendingOnly
-              ? `共 ${progress.total} 篇 · 本地 PDF ${progress.withPdf} · 外部引用 ${progress.externalReferences} · 待下载 ${progress.pendingDownloads}`
+              ? `共 ${progress.total} 篇`
               : scan
-              ? `共 ${filteredEntries.length}/${scan.counts.entries} 篇 · PDF ${scan.counts.withPdf} · AI精读 ${scan.counts.withAiReport} · 笔记 ${scan.counts.withHumanReport}`
+              ? `共 ${filteredEntries.length}/${scan.counts.entries} 篇`
               : "正在读取…"}
+            {scan && (
+              <span className="literature-summary-extra">
+                {pendingOnly
+                  ? ` · 本地 PDF ${progress.withPdf} · 外部引用 ${progress.externalReferences} · 待下载 ${progress.pendingDownloads}`
+                  : ` · PDF ${scan.counts.withPdf} · AI精读 ${scan.counts.withAiReport} · 笔记 ${scan.counts.withHumanReport}`}
+              </span>
+            )}
           </span>
         </div>
       )}
@@ -1167,148 +1340,165 @@ export const LiteratureWorkspace: React.FC<LiteratureWorkspaceProps> = ({
       {viewState.view === "catalog" && (
         <div className="literature-catalog-wrap">
           {scan?.warnings?.map(w=><div className="literature-issues-strip" key={w}>{w}</div>)}
-          <div className="literature-cat-strip">
-            <button
-              type="button"
-              className={`literature-cat-chip ${viewState.categoryFilter === "" ? "active" : ""}`}
-              onClick={() => updateState({ categoryFilter: "" })}
-            >
-              全部 <span>{materialEntries.length}</span>
-            </button>
-            {CATEGORY_ORDER.map(cat => (
-              <button
-                key={cat}
-                type="button"
-                className={`literature-cat-chip ${viewState.categoryFilter === cat ? "active" : ""}`}
-                onClick={() => updateState({ categoryFilter: viewState.categoryFilter === cat ? "" : cat })}
-              >
-                {CATEGORY_LABELS[cat]} <span>{categoryCounts[cat] ?? 0}</span>
-              </button>
-            ))}
-          </div>
-
-          <ExportControls bridge={bridge} keys={[...checked]} total={filteredEntries.length}
-            selectAll={()=>mark(filteredEntries.map(p=>p.key),true)} clear={()=>setChecked(new Set())}/>
-          <div className="literature-table-card" key={JSON.stringify([chosen,currentPage])}>
-            {filteredEntries.length === 0 ? (
-              <div className="literature-empty">
-                <strong>{entries.length === 0 ? "当前工作区尚未收录论文" : pendingOnly && progress.total ? "当前范围没有待下载论文" : "没有匹配的文献"}</strong>
-                <span>
-                  {entries.length === 0
-                    ? "将 PDF 放入 literature/papers/ 或其子文件夹，刷新后即可查看。"
-                    : pendingOnly ? "再次点击「待下载论文」查看全部材料，或调整其他筛选条件。" : "调整上方搜索词或筛选条件后重试。"}
-                </span>
+          {corpusLoading ? (
+            <div className="literature-empty">
+              <span>正在读取文献库…</span>
+            </div>
+          ) : corpusEmpty ? (
+            <div className="literature-empty literature-empty-corpus">
+              <strong>当前工作区尚未收录论文</strong>
+              <span>将 PDF 放入 literature/papers/ 或其子文件夹，刷新后即可查看；也可以直接收录论文。</span>
+              <div className="literature-empty-actions">
+                <button type="button" className="db-btn primary" onClick={()=>setPanel("add")}>＋ 收录论文</button>
+                <button type="button" className="db-btn" onClick={() => {void loadAll(false);setBriefRefresh(n=>n+1);}}>刷新</button>
               </div>
-            ) : (
-              <table className="literature-table" data-testid="literature-catalog-table">
-                <colgroup>
-                  <col style={{width:38}} />
-                  <col style={{ width: colWidths.round }} />
-                  <col style={{ width: colWidths.category }} />
-                  <col style={{ width: colWidths.title === DEFAULT_COL_WIDTHS.title ? undefined : colWidths.title }} />
-                  <col style={{ width: colWidths.venue }} />
-                  <col style={{ width: colWidths.materials }} />
-                </colgroup>
-                <thead>
-                  <tr>
-                    <th><input type="checkbox" aria-label="全选本页" title="全选本页"
-                      ref={el=>{if(el) el.indeterminate=pageSelected>0 && pageSelected<pageEntries.length;}}
-                      checked={pageSelected===pageEntries.length}
-                      onChange={e=>mark(pageEntries.map(p=>p.key),e.target.checked)}/></th>
-                    {([
-                      ["round", "轮次"],
-                      ["category", "角色"],
-                      ["title", "论文与核心要点"],
-                      ["venue", "场馆 / 年份"],
-                      ["materials", "材料现状"],
-                    ] as Array<[keyof typeof DEFAULT_COL_WIDTHS, string]>).map(([key, label]) => (
-                      <th key={key} className="literature-th-resizable">
-                        <span className="literature-th-label">{label}</span>
-                        <span
-                          className="literature-col-resizer"
-                          data-col-resizer={key}
-                          onMouseDown={e => startColumnResize(key, e)}
-                          onDoubleClick={() => resetColumnWidth(key)}
-                          title="拖拽调整列宽，双击重置"
-                        />
-                      </th>
-                    ))}
-                  </tr>
-                </thead>
-                <tbody>
-                  {pageEntries.map(entry => (
-                    <tr
-                      key={entry.key}
-                      className={checked.has(entry.key)?"lit-checked":""}
-                      onClick={() => navigateState({
-                        selectedKey: entry.key,
-                        view: "browse",
-                        docTab: entry.files.aiReport ? "ai" : (entry.files.pdf||entry.reference) ? "pdf" : "record",
-                      })}
+            </div>
+          ) : (
+            <>
+              <div className="literature-cat-row">
+                <div className="literature-cat-strip">
+                  <button
+                    type="button"
+                    className={`literature-cat-chip ${viewState.categoryFilter === "" ? "active" : ""}`}
+                    onClick={() => updateState({ categoryFilter: "" })}
+                  >
+                    全部 <span>{materialEntries.length}</span>
+                  </button>
+                  {CATEGORY_ORDER.map(cat => (
+                    <button
+                      key={cat}
+                      type="button"
+                      className={`literature-cat-chip ${viewState.categoryFilter === cat ? "active" : ""}`}
+                      onClick={() => updateState({ categoryFilter: viewState.categoryFilter === cat ? "" : cat })}
                     >
-                      <td onClick={e=>e.stopPropagation()}>
-                        <input type="checkbox" aria-label={"选择论文 "+(entry.name||entry.key)} checked={checked.has(entry.key)}
-                          onChange={e=>mark([entry.key],e.target.checked)}/>
-                      </td>
-                      <td>
-                        {entry.provenance.surveyRound
-                          ? <span className="db-pill">R{entry.provenance.surveyRound}</span>
-                          : <span style={{ color: "var(--faint)" }}>—</span>}
-                      </td>
-                      <td>
-                        <span className={`db-pill ${entry.category ? (CATEGORY_TONE[entry.category] ?? "") : ""}`}>
-                          {entry.category ? (CATEGORY_LABELS[entry.category] ?? entry.category) : "未分类"}
-                        </span>
-                      </td>
-                      <td>
-                        <div className="literature-paper-title" title={entry.name || entry.key}>{entry.name || entry.key}</div>
-                        <div className="literature-paper-summary" title={entry.summary || undefined}>{entry.summary || "尚无简介"}</div>
-                      </td>
-                      <td>
-                        <div className="literature-paper-venue" title={entry.keyInfo.venue || undefined}>
-                          {entry.keyInfo.venue || "—"}
-                        </div>
-                        <div
-                          className="literature-paper-year"
-                          title={[entry.keyInfo.year ?? "—", ...(entry.groupNames ?? [])].join(" · ")}
-                        >
-                          {entry.keyInfo.year ?? "—"} {entry.groupNames?.join(" · ")}
-                        </div>
-                      </td>
-                      <td>
-                        <div className="literature-materials">
-                          <span className={`db-pill ${entry.files.pdf ? "green" : ""}`} title={entry.facts.checkedAt ?? undefined}>
-                            {entry.files.pdf ? "PDF" : entry.reference ? "外部引用" : pendingLabel(entry)}
-                          </span>
-                          {externalPaperUrl(entry) && (
-                            <button type="button" className="db-btn sm" onClick={event => {
-                              event.stopPropagation();
-                              void bridge.openExternalUrl(externalPaperUrl(entry)!);
-                            }}>原文链接 ↗</button>
-                          )}
-                          {pendingOnly && (
-                            <button type="button" className="db-btn sm" title={entry.directory + "/paper.pdf"} onClick={event => {
-                              event.stopPropagation();
-                              void bridge.fs.openInOs(entry.directory);
-                            }}>打开目录</button>
-                          )}
-                          {entry.files.aiReport && <span className="db-pill blue">AI 精读</span>}
-                          {entry.files.humanReport && <span className="db-pill purple">人类笔记</span>}
-                        </div>
-                      </td>
-                    </tr>
+                      {CATEGORY_LABELS[cat]} <span>{categoryCounts[cat] ?? 0}</span>
+                    </button>
                   ))}
-                </tbody>
-              </table>
-            )}
-          </div>
+                </div>
+                <ExportControls bridge={bridge} keys={[...checked]} total={filteredEntries.length}
+                  selectAll={()=>mark(filteredEntries.map(p=>p.key),true)} clear={()=>setChecked(new Set())}/>
+              </div>
+              <div className="literature-table-card" key={JSON.stringify([chosen,currentPage])}>
+                {filteredEntries.length === 0 ? (
+                  <div className="literature-empty">
+                    <strong>{pendingOnly && progress.total ? "当前范围没有待下载论文" : "没有匹配的文献"}</strong>
+                    <span>
+                      {pendingOnly ? "再次点击「待下载论文」查看全部材料，或调整其他筛选条件。" : "调整上方搜索词或筛选条件后重试。"}
+                    </span>
+                  </div>
+                ) : (
+                  <table className="literature-table" data-testid="literature-catalog-table">
+                    <colgroup>
+                      <col style={{width:38}} />
+                      <col style={{ width: colWidths.round }} />
+                      <col style={{ width: colWidths.category }} />
+                      <col style={{ width: colWidths.title === DEFAULT_COL_WIDTHS.title ? undefined : colWidths.title }} />
+                      <col style={{ width: colWidths.venue }} />
+                      <col style={{ width: colWidths.materials }} />
+                    </colgroup>
+                    <thead>
+                      <tr>
+                        <th><input type="checkbox" aria-label="全选本页" title="全选本页"
+                          ref={el=>{if(el) el.indeterminate=pageSelected>0 && pageSelected<pageEntries.length;}}
+                          checked={pageSelected===pageEntries.length}
+                          onChange={e=>mark(pageEntries.map(p=>p.key),e.target.checked)}/></th>
+                        {([
+                          ["round", "轮次"],
+                          ["category", "角色"],
+                          ["title", "论文与核心要点"],
+                          ["venue", "场馆 / 年份"],
+                          ["materials", "材料现状"],
+                        ] as Array<[keyof typeof DEFAULT_COL_WIDTHS, string]>).map(([key, label]) => (
+                          <th key={key} className="literature-th-resizable">
+                            <span className="literature-th-label">{label}</span>
+                            <span
+                              className="literature-col-resizer"
+                              data-col-resizer={key}
+                              onMouseDown={e => startColumnResize(key, e)}
+                              onDoubleClick={() => resetColumnWidth(key)}
+                              title="拖拽调整列宽，双击重置"
+                            />
+                          </th>
+                        ))}
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {pageEntries.map(entry => (
+                        <tr
+                          key={entry.key}
+                          className={checked.has(entry.key)?"lit-checked":""}
+                          onClick={() => navigateState({
+                            selectedKey: entry.key,
+                            view: "browse",
+                            docTab: entry.files.aiReport ? "ai" : (entry.files.pdf||entry.reference) ? "pdf" : "record",
+                          })}
+                        >
+                          <td onClick={e=>e.stopPropagation()}>
+                            <input type="checkbox" aria-label={"选择论文 "+(entry.name||entry.key)} checked={checked.has(entry.key)}
+                              onChange={e=>mark([entry.key],e.target.checked)}/>
+                          </td>
+                          <td>
+                            {entry.provenance.surveyRound
+                              ? <span className="db-pill">R{entry.provenance.surveyRound}</span>
+                              : <span className="literature-paper-dash">—</span>}
+                          </td>
+                          <td>
+                            <span className={`db-pill ${entry.category ? (CATEGORY_TONE[entry.category] ?? "") : ""}`}>
+                              {entry.category ? (CATEGORY_LABELS[entry.category] ?? entry.category) : "未分类"}
+                            </span>
+                          </td>
+                          <td>
+                            <div className="literature-paper-title" title={entry.name || entry.key}>{entry.name || entry.key}</div>
+                            <div className="literature-paper-summary" title={entry.summary || undefined}>{entry.summary || "尚无简介"}</div>
+                            <div className="literature-paper-compact">{[entry.keyInfo.year, entry.keyInfo.venue, entry.category ? (CATEGORY_LABELS[entry.category] ?? entry.category) : null].filter(Boolean).join(" · ") || "—"}</div>
+                          </td>
+                          <td>
+                            <div className="literature-paper-venue" title={entry.keyInfo.venue || undefined}>
+                              {entry.keyInfo.venue || "—"}
+                            </div>
+                            <div
+                              className="literature-paper-year"
+                              title={[entry.keyInfo.year ?? "—", ...(entry.groupNames ?? [])].join(" · ")}
+                            >
+                              {entry.keyInfo.year ?? "—"} {entry.groupNames?.join(" · ")}
+                            </div>
+                          </td>
+                          <td>
+                            <div className="literature-materials">
+                              <span className={`db-pill ${entry.files.pdf ? "green" : ""}`} title={entry.facts.checkedAt ?? undefined}>
+                                {entry.files.pdf ? "PDF" : entry.reference ? "外部引用" : pendingLabel(entry)}
+                              </span>
+                              {externalPaperUrl(entry) && (
+                                <button type="button" className="db-btn sm" onClick={event => {
+                                  event.stopPropagation();
+                                  void bridge.openExternalUrl(externalPaperUrl(entry)!);
+                                }}>原文链接 ↗</button>
+                              )}
+                              {pendingOnly && (
+                                <button type="button" className="db-btn sm" title={entry.directory + "/paper.pdf"} onClick={event => {
+                                  event.stopPropagation();
+                                  void bridge.fs.openInOs(entry.directory);
+                                }}>打开目录</button>
+                              )}
+                              {entry.files.aiReport && <span className="db-pill blue">AI 精读</span>}
+                              {entry.files.humanReport && <span className="db-pill purple">人类笔记</span>}
+                            </div>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                )}
+              </div>
+            </>
+          )}
         </div>
       )}
 
       {/* VIEW 2: BROWSE & READ */}
       {viewState.view === "browse" && (
-        <div className={`literature-browse-wrap ${viewState.sidebarCollapsed ? "collapsed" : ""}`}>
-          {!viewState.sidebarCollapsed && (
+        <div className={`literature-browse-wrap ${listCollapsed ? "collapsed" : ""}`}>
+          {!listCollapsed && (
             <aside className="literature-list-pane">
               <div className="literature-list-head">
                 <div className="db-seg">
@@ -1327,7 +1517,8 @@ export const LiteratureWorkspace: React.FC<LiteratureWorkspaceProps> = ({
                   type="button"
                   className="db-icon-btn"
                   title="收起列表"
-                  onClick={() => updateState({ sidebarCollapsed: true })}
+                  aria-label="收起列表"
+                  onClick={() => setListCollapsed(true)}
                 >
                   «
                 </button>
@@ -1380,12 +1571,13 @@ export const LiteratureWorkspace: React.FC<LiteratureWorkspaceProps> = ({
                 <div className="literature-reader-head">
                   <div className="literature-reader-title-row">
                     <div style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0 }}>
-                      {viewState.sidebarCollapsed && (
+                      {listCollapsed && (
                         <button
                           type="button"
                           className="db-icon-btn"
                           title="展开列表"
-                          onClick={() => updateState({ sidebarCollapsed: false })}
+                          aria-label="展开列表"
+                          onClick={() => setListCollapsed(false)}
                         >
                           »
                         </button>
@@ -1428,6 +1620,7 @@ export const LiteratureWorkspace: React.FC<LiteratureWorkspaceProps> = ({
                     )}
                     {selectedEntry.keyInfo.venue && <span>· {selectedEntry.keyInfo.venue}</span>}
                     {selectedEntry.keyInfo.year && <span>· {selectedEntry.keyInfo.year}</span>}
+                    {selectedEntry.groupNames && selectedEntry.groupNames.length > 0 && <span>· {selectedEntry.groupNames.join(" · ")}</span>}
                     {selectedEntry.facts.pdfBytes !== null && <span>· PDF {formatBytes(selectedEntry.facts.pdfBytes)}</span>}
                     {selectedEntry.provenance.discoveredInRun && bridge.host?.openRun && (
                       <button
@@ -1588,7 +1781,7 @@ export const LiteratureWorkspace: React.FC<LiteratureWorkspaceProps> = ({
         </div>
       )}
 
-      {sidebar && scan && <GroupSidebar key={scopeId} scan={scan} chosen={chosen} matchAll={matchAll}
+      {showFilters && sidebar && scan && <GroupSidebar key={scopeId} scan={scan} chosen={chosen} matchAll={matchAll}
         setMatchAll={setMatchAll} choose={ids=>{setChosen(ids);updateState({groupFilter:""});}}
         close={()=>setSidebar(false)} manage={()=>setPanel("groups")}/>}
       </div>}
@@ -1682,14 +1875,16 @@ export const LiteratureWorkspace: React.FC<LiteratureWorkspaceProps> = ({
           </section>
         </div>
       )}
+      </div>
 
       {/* CORPUS README MODAL */}
       {readmeOpen && (
         <div className="db-modal-backdrop" onClick={() => setReadmeOpen(false)}>
-          <div className="db-modal" style={{ width: "min(820px, 94vw)" }} onClick={e => e.stopPropagation()}>
+          <div className="db-modal" role="dialog" aria-modal="true" aria-label="语料总览" tabIndex={-1} ref={readmeDialogRef}
+            style={{ width: "min(820px, 94vw)" }} onClick={e => e.stopPropagation()}>
             <div className="db-modal-head">
               <h3>语料总览（literature/README.md）</h3>
-              <button type="button" className="db-icon-btn" onClick={() => setReadmeOpen(false)}>×</button>
+              <button type="button" className="db-icon-btn" aria-label="关闭" title="关闭" onClick={() => setReadmeOpen(false)}>×</button>
             </div>
             <div className="db-modal-body">
               <MarkdownReader workspaceRoot={bridge.scope.workspaceRoot} path="literature/README.md" text={readmeContent} loadImage={loadImage} onClick={handleProseClick("README.md")} />
@@ -1707,10 +1902,11 @@ export const LiteratureWorkspace: React.FC<LiteratureWorkspaceProps> = ({
       {/* NEW BRIEFING MODAL */}
       {newBriefingOpen && (
         <div className="db-modal-backdrop" onClick={() => setNewBriefingOpen(false)}>
-          <div className="db-modal" style={{ width: "min(460px, 92vw)" }} onClick={e => e.stopPropagation()}>
+          <div className="db-modal" role="dialog" aria-modal="true" aria-label="新建报告" tabIndex={-1} ref={newBriefingDialogRef}
+            style={{ width: "min(460px, 92vw)" }} onClick={e => e.stopPropagation()}>
             <div className="db-modal-head">
               <h3>新建报告</h3>
-              <button type="button" className="db-icon-btn" onClick={() => setNewBriefingOpen(false)}>×</button>
+              <button type="button" className="db-icon-btn" aria-label="关闭" title="关闭" onClick={() => setNewBriefingOpen(false)}>×</button>
             </div>
             <div className="db-modal-body" style={{ display: "flex", flexDirection: "column", gap: 12 }}>
               <label style={{ display: "flex", flexDirection: "column", gap: 5 }}>
@@ -1719,6 +1915,12 @@ export const LiteratureWorkspace: React.FC<LiteratureWorkspaceProps> = ({
                   className="db-input"
                   value={newBriefingSlug}
                   onChange={e => setNewBriefingSlug(e.target.value)}
+                  onKeyDown={e => {
+                    // 回车即创建；输入法组字时的回车只确认候选字。
+                    if (!isConfirmEnter(e)) return;
+                    e.preventDefault();
+                    void createBriefing();
+                  }}
                   placeholder="例如 fpga-packet-classification-2026"
                 />
               </label>
@@ -1728,6 +1930,11 @@ export const LiteratureWorkspace: React.FC<LiteratureWorkspaceProps> = ({
                   className="db-input"
                   value={newBriefingTitle}
                   onChange={e => setNewBriefingTitle(e.target.value)}
+                  onKeyDown={e => {
+                    if (!isConfirmEnter(e)) return;
+                    e.preventDefault();
+                    void createBriefing();
+                  }}
                   placeholder="例如 FPGA 包分类硬件卸载报告"
                 />
               </label>

@@ -171,7 +171,11 @@ export const annotation = z.strictObject({
 
 /** 标注只替换显式给出的三个白名单字段，保留原始证据与未知扩展字段。 */
 export async function annotate(root: string, key: string, input: unknown) {
-  const fields = annotation.parse(input);
+  const normalizedInput =
+    input && typeof input === "object" && !Array.isArray(input) && typeof (input as { category?: unknown }).category === "string"
+      ? { ...(input as Record<string, unknown>), category: ((input as { category: string }).category).trim().toLowerCase() }
+      : input;
+  const fields = annotation.parse(normalizedInput);
   if (!Object.keys(fields).length) throw new Error("至少提供一个标注字段");
   return locked(root, async () => {
     const { before } = await existing(root, key);

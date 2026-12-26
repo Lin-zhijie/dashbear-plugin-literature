@@ -236,4 +236,15 @@ test("supports custom entries and bridge actions shared between embedded and sta
   );
   assert.equal(cliOut.ok, true);
   assert.deepEqual(cliOut.entries.map(e => e.id), WORKFLOW_ENTRY_IDS);
+
+  const boot = await queryLiteratureGuidance({ category: "bootstrap" }, "embedded", { overridePath });
+  assert.ok(boot.instructions.some(i => i.includes("useSystemProxy=false") && i.includes("dashbear-literature add")));
+  const snap = await buildLiteratureGuidanceSnapshot("embedded", { overridePath });
+  const surveyDoc = snap.entries.find(e => e.id === "gent_lit_wf_survey")?.content ?? "";
+  assert.match(surveyDoc, /gent_lit_platform_observations/);
+  assert.match(surveyDoc, /--metadata-only/);
+  const corpusDoc = snap.entries.find(e => e.id === "gent_lit_corpus_practice")?.content ?? "";
+  assert.match(corpusDoc, /dashbear-literature add --root W --doi/);
+  const obsDoc = snap.entries.find(e => e.id === "gent_lit_platform_observations")?.content ?? "";
+  assert.match(obsDoc, /stampPDF\/getPDF\.jsp/);
 });

@@ -199,6 +199,20 @@ export function ExportControls({
       setBusy(false);
     }
   }
+  // 没有勾选时不占一整行：只留一个轻入口，勾选后才展开已选数量、格式与导出。
+  if (!keys.length) {
+    return (
+      <div className="lit-export">
+        <button
+          className="db-btn sm"
+          title="先在列表中勾选要导出的论文"
+          onClick={() => bridge.ui.toast("请先在列表中勾选要导出的论文", "info")}
+        >
+          导出参考文献
+        </button>
+      </div>
+    );
+  }
   return (
     <div className="lit-export">
       <span>已选 {keys.length} 篇</span>
@@ -207,11 +221,9 @@ export function ExportControls({
           全选筛选结果 ({total})
         </button>
       )}
-      {keys.length > 0 && (
-        <button className="db-btn sm" onClick={clear}>
-          清空
-        </button>
-      )}
+      <button className="db-btn sm" onClick={clear}>
+        清空
+      </button>
       <select
         className="db-select"
         aria-label="参考文献格式"
@@ -231,8 +243,8 @@ export function ExportControls({
         </optgroup>
       </select>
       <button
-        className="db-btn primary"
-        disabled={!keys.length || busy}
+        className="db-btn sm primary"
+        disabled={busy}
         onClick={() => void download()}
       >
         {busy ? "生成中…" : "导出参考文献"}

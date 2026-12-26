@@ -3,15 +3,15 @@
   max-height: 86vh;
   padding: 0;
   border: 1px solid var(--line-2);
-  border-radius: 16px;
+  border-radius: var(--r-xl);
   background: var(--bg);
   color: var(--fg);
-  box-shadow: 0 18px 70px #0003;
+  box-shadow: var(--shadow);
   font: inherit;
   font-size: 13px;
 }
 .lit-manager::backdrop {
-  background: #14223758;
+  background: var(--scrim);
   backdrop-filter: blur(2px);
 }
 .lit-manager header,
@@ -67,7 +67,7 @@
   color: inherit;
   background: var(--bg);
   border: 1px solid var(--line-2);
-  border-radius: 7px;
+  border-radius: var(--r-sm);
   font: inherit;
   min-width: 0;
 }
@@ -82,7 +82,7 @@
   gap: 10px;
   padding: 22px 12px;
   border: 1px dashed var(--muted);
-  border-radius: 12px;
+  border-radius: var(--r-lg);
   background: color-mix(in srgb, var(--accent) 4%, transparent);
 }
 .lit-pick,
@@ -100,9 +100,4 @@
 .lit-manager input[type="checkbox"] {
   accent-color: var(--accent);
   margin-right: 6px;
-}
-.literature-toolbar,
-.literature-toolbar-actions,
-.literature-toolbar-left {
-  flex-wrap: wrap;
 }

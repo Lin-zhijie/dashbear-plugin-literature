@@ -16,18 +16,18 @@
 ## 5 步推进路线与执行约束
 
 ### 第 1 步：复用已有文献库，先盘点再动手
-- **动作**：动手检索或下载前，运行 `dashbear-literature library list --root W --json`（必要时加 `--pending-downloads`），摸清工作区 `literature/papers/**` 已收录论文、分组结构、已有调研轮次与缺失材料（缺 PDF、未核验、core 缺 `report-ai.md`）。
+- **动作**：动手检索或下载前，运行 `dashbear-literature library list --root W --json`（必要时加 `--pending-downloads`），摸清工作区 `literature/papers/**` 已收录论文、分组结构、已有调研轮次与缺失材料（缺 PDF、未核验、core 缺 `report-ai.md`）。对已入库但缺正文且 `record.json` 无 `evidence.downloadStatus`（前轮未曾实测）或仅遇偶发 404/超时的条目，直接重跑 `dashbear-literature add --root W --doi <DOI>` 尝试在线补下。
 - **约束**：
   - **仅执行 `library list` 扫一眼目录不算完成调研**：若现有库未覆盖当前细分子方向（或遇到创新性瓶颈、准备立项/投稿），必须立即进入第 2–3 步实质补库并精读核心原文，严禁绕开文献台只靠网页短摘要推进科研。
   - 已核验正文直接复用。导入、分组与补正文见 `entryId=gent_lit_corpus_practice`。
 
 ### 第 2 步：多源正交检索与引文滚雪球（多轮收敛）
 - **动作**：
-  1. 先按课题学科读取对应顶会顶刊子包（`gent_lit_dir_cs` / `gent_lit_dir_ic` / `gent_lit_dir_netcomm` / `gent_lit_dir_neural_networks`），确认权威场馆、常用别名与首选检索源。
-  2. **第 1 轮广谱摸底**：构造正交关键词簇（问题定义、主流路线、反证/评测基准），调用 `dashbear-literature search` 多源轻量摸底 → `dashbear-literature normalize` → `dashbear-literature audit dedupe` 去重 → 对高信号候选执行 `dashbear-literature add --root W --input W/selected.json` 收录落盘，在 `record.json` 中一次写定 `surveyRound: 1`、`discoveredVia: "keyword"`、`category` 与中文 `summary`，并刷新 `literature/README.md`。
+  1. 先按课题学科读取对应顶会顶刊子包（`gent_lit_dir_cs` / `gent_lit_dir_ic` / `gent_lit_dir_netcomm` / `gent_lit_dir_neural_networks`），并查阅 `gent_lit_platform_observations` 了解当前本机校园网直连对各出版平台（尤其是 IEEE Xplore / Springer / 中文核心期刊）的实测可达性。
+  2. **第 1 轮广谱摸底**：构造正交关键词簇（问题定义、主流路线、反证/评测基准），调用 `dashbear-literature search` 多源轻量摸底 → `dashbear-literature normalize` → `dashbear-literature audit dedupe` 去重 → 对高信号候选执行 `dashbear-literature add --root W --input W/selected.json` 在线收录落盘（`add` 默认自动执行下载、DOI 回退与身份核验，不要对拟重点评估或 `core` 论文加 `--metadata-only` 或手写 `record.json` 跳过下载），在 `record.json` 中一次写定 `surveyRound: 1`、`discoveredVia: "keyword"`、`category` 与中文 `summary`，并刷新 `literature/README.md`。
   3. **第 2+ 轮引文滚雪球**：从第 1 轮按第 3 步选出 core 锚点，批量调用 `dashbear-literature citations --input W/seeds.json --direction both`（附带本地 `pdfPath` 防外部 API 限流），聚合 `coCitations` 多锚点共引榜 + 第 3 步精读提取的「关键工作与对照基线」，先经已有库查重再定向补齐 `surveyRound: 2+`（标注 `backward-ref` / `forward-cite` / `related-work` 与 `discoveredFrom`），直到主要流派与争议形成引用闭环。
 - **约束**：
-  - 按 `entryId=gent_lit_master_guide` 判读来源回执，受阻论文保留链接与缺口。
+  - 按 `entryId=gent_lit_master_guide` 判读来源回执；**严禁未经 `add`/`download` 实测就凭“非 OA / 付费墙”先验放弃 IEEE/Springer 等订阅源**，只有实测确实受阻（并留下 `evidence.manifest` 回执）才保留链接与缺口。
 
   - 每轮交付一份调研报告，写清检索式、锚点、来源状态、纳排结论与遗留缺口。
 

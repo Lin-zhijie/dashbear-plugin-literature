@@ -4,7 +4,7 @@
 
 ## 第 1 步：核对阅读对象与论文工作区
 
-用 `dashbear-literature library show KEY --root W` 确认 reading.depth、`workspaceDir`、`readmePath`/`readmeExists` 与 `extracts/` / `evidence/` 目录情况。若返回 looseFile，按入库指南执行 `library prepare` 并分诊后再继续。缺正文或引用断链时按该指南补齐，受阻就停下。
+用 `dashbear-literature library show KEY --root W` 确认 reading.depth、`workspaceDir`、`readmePath`/`readmeExists` 与 `extracts/` / `evidence/` 目录情况。若返回 looseFile，按入库指南执行 `library prepare` 并分诊后再继续。缺正文时先核查 `record.json` 的 `evidence.downloadStatus`：若从未实测下载（无 `evidence` 回执）或仅遇偶发 404/超时，先调用 `dashbear-literature add --root W --doi <DOI>` 在线补下；确已实测受阻再按入库指南记录缺口并停下。
 
 单篇论文精读与核验直接在该论文文件夹 `literature/papers/[<group>/]<key>/` 闭环，无需仅为此单篇新建通用 Run：先读已有 `README.md` 与 `record.json` 接续前序判断；可复用的全文/表格/图表抽取沉淀到 `extracts/`，引文页码核验卡片沉淀到 `evidence/`，重大改写 `report-ai.md` 前的旧稿快照放入 `history/`，临时解析放 `tmp/`。
 

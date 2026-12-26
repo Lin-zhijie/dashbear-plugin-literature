@@ -44,17 +44,27 @@ export const options = z.object({
 });
 type Options = z.infer<typeof options>;
 type Item = ReturnType<typeof normalizeItem>;
+function candidateUrlsFor(
+  item: Item,
+  fallback?: { doi?: string | null; arxivId?: string | null; pmid?: string | null; url?: string | null },
+): string[] {
+  const urls: string[] = [];
+  const push = (raw?: string | null) => {
+    const trimmed = raw?.trim();
+    if (trimmed && !urls.includes(trimmed)) urls.push(trimmed);
+  };
+  push(item.url);
+  const doi = item.doi ?? normalizeDoi(fallback?.doi);
+  const arxivId = item.arxivId ?? fallback?.arxivId;
+  const pmid = item.pmid ?? fallback?.pmid;
+  if (doi) push("https://doi.org/" + doi);
+  if (arxivId) push("https://arxiv.org/pdf/" + arxivId);
+  if (pmid) push("https://pubmed.ncbi.nlm.nih.gov/" + pmid + "/");
+  push(fallback?.url);
+  return urls;
+}
 function urlFor(item: Item) {
-  return (
-    item.url ||
-    (item.doi
-      ? "https://doi.org/" + item.doi
-      : item.arxivId
-        ? "https://arxiv.org/pdf/" + item.arxivId
-        : item.pmid
-          ? "https://pubmed.ncbi.nlm.nih.gov/" + item.pmid + "/"
-          : null)
-  );
+  return candidateUrlsFor(item)[0] ?? null;
 }
 function match(entries: Paper[], item: Item, hash?: string) {
   const base = parseArxivId(item.arxivId)?.base;
@@ -237,7 +247,8 @@ async function one(
       folder: source.label ?? "",
     },
   ]).suggestions[0]!.candidates;
-  const url = urlFor(item);
+  const candidateUrls = candidateUrlsFor(item, initial?.keyInfo);
+  const url = candidateUrls[0] ?? null;
   if (!source.file && !item.title && !url)
     throw new Error("没有可用的标题、地址或标识");
   if (opts.dryRun)
@@ -248,40 +259,69 @@ async function one(
       description: describe(item, local?.hash),
       suggestions: hint,
     };
-  const download =
+  const shouldDownload =
     opts.online &&
     !source.file &&
     !opts.metadataOnly &&
     (!initial || isPendingDownload(initial)) &&
-    url;
+    candidateUrls.length > 0;
   const stage = await within(root, "literature", ".staging", randomUUID());
-  const tmp = path.join(stage, "paper.pdf");
+  let tmp = path.join(stage, "paper.pdf");
+  let usedUrl = url;
   let result: DownloadLiteratureResult | undefined;
   let pdfFields: string[] = [];
   let hash = local?.hash, issue: string | undefined;
   try {
-    if (download) {
+    if (shouldDownload) {
       await fs.mkdir(stage, { recursive: true });
-      result = await downloadLiteraturePdf(
-        {
-          url: download,
-          outputPath: tmp,
-          expect,
-          engine: opts.engine,
-          useSystemProxy: opts.useSystemProxy,
-          ephemeralProfile: true,
-          cleanupProfile: true,
-          quarantineOnMismatch: false,
-        },
-        runtime,
-      );
-      const check = result.identityCheck;
-      if (!result.path || !check || decidePublication(check) !== "publish")
-        issue = result.manifest.errorMessage ?? "未取得已核验全文";
-      else {
-        hash = result.manifest.sha256 ?? digest(await fs.readFile(tmp));
-        const { title, authors } = check.found;
-        pdfFields = fillMissing(item, { title, authors }, "literature_verify_pdf", url, true);
+      const fallbackWarnings: string[] = [];
+      let published = false;
+      for (let i = 0; i < candidateUrls.length; i++) {
+        const targetUrl = candidateUrls[i]!;
+        const attemptPath = path.join(stage, `paper-${i}.pdf`);
+        const attempt = await downloadLiteraturePdf(
+          {
+            url: targetUrl,
+            outputPath: attemptPath,
+            expect,
+            engine: opts.engine,
+            useSystemProxy: opts.useSystemProxy,
+            ephemeralProfile: true,
+            cleanupProfile: true,
+            quarantineOnMismatch: false,
+          },
+          runtime,
+        );
+        const check = attempt.identityCheck;
+        if (attempt.path && check && decidePublication(check) === "publish") {
+          result = attempt;
+          tmp = attempt.path;
+          usedUrl = targetUrl;
+          if (fallbackWarnings.length > 0) {
+            result.manifest.warnings = [...fallbackWarnings, ...result.manifest.warnings];
+          }
+          hash = result.manifest.sha256 ?? digest(await fs.readFile(tmp));
+          const { title, authors } = check.found;
+          pdfFields = fillMissing(item, { title, authors }, "literature_verify_pdf", usedUrl, true);
+          published = true;
+          break;
+        }
+        // 主 URL 失败或身份未发布（例如失效第三方主页、无 DOI 预印本）时，记录回退线索并继续尝试官方 DOI/标识地址。
+        if (!result || (result.manifest.downloadStatus !== "downloaded" && attempt.manifest.downloadStatus === "downloaded")) {
+          result = attempt;
+          usedUrl = targetUrl;
+        }
+        if (i + 1 < candidateUrls.length) {
+          fallbackWarnings.push(
+            `Primary URL (${targetUrl}) did not yield a verified PDF (${attempt.manifest.errorCategory ?? attempt.manifest.downloadStatus}); fell back to ${candidateUrls[i + 1]}.`,
+          );
+        }
+      }
+      if (!published) {
+        if (result && fallbackWarnings.length > 0) {
+          result.manifest.warnings = [...fallbackWarnings, ...result.manifest.warnings];
+        }
+        issue = result?.manifest.errorMessage ?? "未取得已核验全文";
       }
     }
     const publish = async () => {
@@ -369,7 +409,7 @@ async function one(
       const attach = await bindMaterial({
         root, entry: old, dir, before, record, expectedHash: hash,
         ...(Object.keys(expect).length && { independent: expect }),
-        file: source.file ?? (download && hash ? tmp : undefined),
+        file: source.file ?? (shouldDownload && hash ? tmp : undefined),
         mode: source.file && opts.mode === "reference" ? "reference" : "managed",
       }).catch(async error => {
         if (candidate) await fs.unlink(path.join(root, candidate));
@@ -445,7 +485,7 @@ async function one(
     };
     return batch ? await publish() : await locked(root, publish);
   } finally {
-    if (download) await fs.rm(stage, { recursive: true, force: true });
+    if (shouldDownload) await fs.rm(stage, { recursive: true, force: true });
   }
 }
 

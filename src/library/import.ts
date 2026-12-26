@@ -5,6 +5,7 @@ import fs from "node:fs/promises";
 import { z } from "zod";
 import { normalizeRawRecord } from "../core/literature-records.js";
 import { normalizeSourceValues, type NormalizeSource } from "../domain/literature.js";
+import { literatureCorpusCategoryValues, type LiteratureCorpusCategory } from "../domain/literature-corpus.js";
 import { digest, within } from "./storage.js";
 import { defaultLiteratureConfigPath } from "../standalone/config.js";
 import { atomic, readOptional } from "./storage.js";
@@ -86,7 +87,21 @@ export function normalizeItem(raw: unknown) {
   });
   if (value.url && !/^https?:\/\//i.test(value.url))
     throw new Error("需要 HTTP(S) 论文地址");
-  return { ...value, title: c.title, doi: doi ?? null, pmid: pmid ?? null, arxivId: arxivId ?? null };
+  let category: LiteratureCorpusCategory | null | undefined = undefined;
+  if (value.category !== undefined && value.category !== null) {
+    const trimmed = value.category.trim().toLowerCase();
+    if (trimmed) {
+      if (!(literatureCorpusCategoryValues as readonly string[]).includes(trimmed)) {
+        throw new Error(
+          `category 须为 ${literatureCorpusCategoryValues.join("/")} 之一（收到 ${JSON.stringify(value.category)}）；主题分层请改用 --group`,
+        );
+      }
+      category = trimmed as LiteratureCorpusCategory;
+    } else {
+      category = null;
+    }
+  }
+  return { ...value, category, title: c.title, doi: doi ?? null, pmid: pmid ?? null, arxivId: arxivId ?? null };
 }
 export function itemsOf(data: unknown): unknown[] {
   if (Array.isArray(data)) return data;

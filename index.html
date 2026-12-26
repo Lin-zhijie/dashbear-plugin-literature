@@ -5,6 +5,34 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta name="color-scheme" content="light dark" />
   <title>文献台 — 文献研读与报告</title>
+  <style>
+    /* 首帧上色：样式包与脚本执行前就按主题铺好背景，避免暗色白闪。取值与 styles/tokens.css 的 --bg / --fg 一致（由测试核对）。 */
+    html { background: #ffffff; color: #242426; }
+    html[data-theme="dark"] { background: #1a1a1e; color: #ededf1; }
+    @media (prefers-color-scheme: dark) {
+      html:not([data-theme="light"]) { background: #1a1a1e; color: #ededf1; }
+    }
+  </style>
+  <script>
+    /* 首帧零闪烁主题：嵌入态优先用宿主 URL 的 ?theme= / ?accent=，独立态回落到本机保存的选择。 */
+    (function () {
+      try {
+        var query = new URLSearchParams(location.search);
+        var theme = query.get("theme");
+        var accent = query.get("accent");
+        if (theme !== "light" && theme !== "dark") {
+          theme = null;
+          try {
+            var saved = localStorage.getItem("literature:theme");
+            if (saved === "light" || saved === "dark") theme = saved;
+          } catch (error) { /* 存储不可用时按系统主题 */ }
+        }
+        var root = document.documentElement;
+        if (theme) root.dataset.theme = theme;
+        if (accent === "indigo" || accent === "emerald") root.dataset.accent = accent;
+      } catch (error) { /* 保持默认浅色 */ }
+    })();
+  </script>
 </head>
 <body>
   <div id="root"></div>

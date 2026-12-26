@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { PluginGuidanceSnapshot, PluginHostBridge, PluginRuntimeDependencyStatus, WorkspaceScope } from "../../types/plugin-contract.js";
 import { LiteratureWorkspace, type LiteratureNavLocation, type LiteratureNavRequest } from "../LiteratureWorkspace.js";
+import { isConfirmEnter } from "../ime.js";
 import { renderMarkdownHtml } from "../markdown.js";
 import "./standalone.css";
 
@@ -430,7 +431,7 @@ export const LiteratureStandaloneApp: React.FC = () => {
                   value={newWsPath}
                   onChange={e => setNewWsPath(e.target.value)}
                   placeholder="输入本地目录路径…"
-                  onKeyDown={e => { if (e.key === "Enter") void addWorkspace(); }}
+                  onKeyDown={e => { if (isConfirmEnter(e)) { e.preventDefault(); void addWorkspace(); } }}
                 />
                 <button type="button" className="db-btn sm primary" onClick={() => void addWorkspace()}>添加</button>
               </div>

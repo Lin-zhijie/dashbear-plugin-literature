@@ -115,7 +115,7 @@
   --fg-2: #b9b9c2;
   --ctl-fg: #a4a4ae;
   --muted: #acacb5;
-  --faint: #6c6c76;
+  --faint: #a1a1ac;
 
   --mark: var(--fg);
   --accent: #d0d2d8;
@@ -171,7 +171,7 @@
     --fg-2: #b9b9c2;
     --ctl-fg: #a4a4ae;
     --muted: #acacb5;
-    --faint: #6c6c76;
+    --faint: #a1a1ac;
     --mark: var(--fg);
     --accent: #d0d2d8;
     --accent-hover: #e4e5ea;

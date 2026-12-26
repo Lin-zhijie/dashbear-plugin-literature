@@ -10,7 +10,13 @@ import { catalogFor, checkGuidance, flagSchema, parseArgs } from "../src/cli/cat
 import { literatureOperations } from "../src/mcp/literature-tools.ts";
 import { normalizeItem } from "../src/library/import.ts";
 import { ingest } from "../src/library/ingest.ts";
-import { verifyPdfIdentity, downloadLiteraturePdf, decidePublication } from "../src/core/literature-download.ts";
+import {
+  verifyPdfIdentity,
+  downloadLiteraturePdf,
+  decidePublication,
+  deriveSiteAdapterCandidates,
+  isIeeeFastPathUrl,
+} from "../src/core/literature-download.ts";
 
 const ops = literatureOperations({});
 const catalog = catalogFor(ops);
@@ -213,4 +219,124 @@ test("弱 XMP 作者和标题可展示但不能确认，模板作者不能用于
   assert.equal(strong.outcome,"verified");
   assert.deepEqual(strong.found.authors,[]);
   assert.equal(normalizeItem({arxiv_id:id,summary:"Abstract from raw record"}).summary,undefined);
+});
+
+test("IEEE Xplore 适配器优先派生 stampPDF/getPDF.jsp，WAF 202 自动直取 PDF 且 auto 走 HTTP 快路径", async t => {
+  const fromDoc = deriveSiteAdapterCandidates("https://ieeexplore.ieee.org/document/10670313/", "<html></html>");
+  assert.equal(fromDoc[0]?.url, "https://ieeexplore.ieee.org/stampPDF/getPDF.jsp?tp=&arnumber=10670313");
+  assert.equal(fromDoc[0]?.priority, 98);
+  assert.equal(fromDoc[1]?.url, "https://ieeexplore.ieee.org/stamp/stamp.jsp?tp=&arnumber=10670313");
+
+  const fromStamp = deriveSiteAdapterCandidates("https://ieeexplore.ieee.org/stamp/stamp.jsp?tp=&arnumber=10171802", "<html></html>");
+  assert.equal(fromStamp.length, 1);
+  assert.equal(fromStamp[0]?.url, "https://ieeexplore.ieee.org/stampPDF/getPDF.jsp?tp=&arnumber=10171802");
+
+  assert.equal(isIeeeFastPathUrl("https://doi.org/10.1109/tnet.2024.3452780"), true);
+  assert.equal(isIeeeFastPathUrl("https://ieeexplore.ieee.org/document/10670313/"), true);
+  assert.equal(isIeeeFastPathUrl("https://dl.acm.org/doi/10.1145/12345"), false);
+
+  const ieeeDoi = "10.1109/tnet.2024.3452780";
+  const seenUrls = [];
+  const ieeeFetch = async (rawUrl) => {
+    const u = String(rawUrl);
+    seenUrls.push(u);
+    if (u.startsWith("https://doi.org/10.1109/")) {
+      return new Response("", { status: 302, headers: { location: "https://ieeexplore.ieee.org/document/10670313/" } });
+    }
+    if (u === "https://ieeexplore.ieee.org/document/10670313/") {
+      return new Response("", { status: 202, headers: { "x-amzn-waf-action": "challenge" } });
+    }
+    if (u === "https://ieeexplore.ieee.org/stampPDF/getPDF.jsp?tp=&arnumber=10670313") {
+      return new Response(pdf(info("/DOI (" + ieeeDoi + ")"), page("DBTable: Fast Packet Classification", "Jane Li")), {
+        status: 200,
+        headers: { "content-type": "application/pdf" },
+      });
+    }
+    return new Response("not found", { status: 404 });
+  };
+
+  // engine=http 遇到落地页 WAF 202 不提前熔断，直接提取 arnumber 请求 stampPDF/getPDF.jsp
+  const outHttp = path.join(await fixture(t), "ieee-http.pdf");
+  const rHttp = await downloadLiteraturePdf(
+    { url: "https://doi.org/" + ieeeDoi, outputPath: outHttp, engine: "http", expect: { doi: ieeeDoi } },
+    { fetchFn: ieeeFetch },
+  );
+  assert.equal(rHttp.manifest.downloadStatus, "downloaded", JSON.stringify(rHttp));
+  assert.equal(rHttp.manifest.engine, "http");
+  assert.equal(rHttp.identityCheck?.outcome, "verified");
+  assert.ok(seenUrls.includes("https://ieeexplore.ieee.org/stampPDF/getPDF.jsp?tp=&arnumber=10670313"));
+
+  // engine=auto 对 IEEE DOI 优先走 HTTP 快路径，不依赖浏览器 worker
+  const outAuto = path.join(await fixture(t), "ieee-auto.pdf");
+  const rAuto = await downloadLiteraturePdf(
+    { url: "https://doi.org/" + ieeeDoi, outputPath: outAuto, engine: "auto", expect: { doi: ieeeDoi } },
+    { fetchFn: ieeeFetch, workerPath: "/nonexistent/worker.py" },
+  );
+  assert.equal(rAuto.manifest.downloadStatus, "downloaded", JSON.stringify(rAuto));
+  assert.equal(rAuto.manifest.engine, "http");
+
+  // 若连 stampPDF/getPDF.jsp 本身也返回 WAF 202，则正常上报 VerificationRequired，不死循环
+  const outBlocked = path.join(await fixture(t), "ieee-blocked.pdf");
+  const rBlocked = await downloadLiteraturePdf(
+    { url: "https://doi.org/" + ieeeDoi, outputPath: outBlocked, engine: "http" },
+    {
+      fetchFn: async (rawUrl) => {
+        const u = String(rawUrl);
+        if (u.startsWith("https://doi.org/")) {
+          return new Response("", { status: 302, headers: { location: "https://ieeexplore.ieee.org/document/10670313/" } });
+        }
+        return new Response("", { status: 202, headers: { "x-amzn-waf-action": "challenge" } });
+      },
+    },
+  );
+  assert.equal(rBlocked.manifest.downloadStatus, "verification_required");
+  assert.equal(rBlocked.manifest.failureKind, "VerificationRequired");
+});
+
+test("ingest 主 URL 断连或预印本缺 DOI 时，自动回退官方 DOI 获取已核验正文", async t => {
+  const ieeeDoi1 = "10.1109/tnet.2018.2797690";
+  const deadFallback = await add(
+    t,
+    { doi: ieeeDoi1, title: "Dead Homepage Paper", authors: ["Jane Li"], year: 2018, venue: "ToN", url: "https://dead-homepage.invalid/paper.pdf" },
+    async (rawUrl) => {
+      const u = String(rawUrl);
+      if (u.includes("dead-homepage.invalid")) throw new Error("connect ETIMEDOUT");
+      if (u === "https://doi.org/" + ieeeDoi1) {
+        return new Response(pdf(info("/DOI (" + ieeeDoi1 + ")"), page("Dead Homepage Paper", "Jane Li")), {
+          status: 200,
+          headers: { "content-type": "application/pdf" },
+        });
+      }
+      return new Response("not found", { status: 404 });
+    },
+  );
+  assert.equal(deadFallback.result.status, "added", JSON.stringify(deadFallback.result));
+  assert.equal(deadFallback.result.identity, "verified");
+  assert.ok(deadFallback.record.evidence.manifest.warnings.some((w) => w.includes("fell back to https://doi.org/" + ieeeDoi1)));
+
+  const ieeeDoi2 = "10.1109/infcom.2013.6567005";
+  const preprintFallback = await add(
+    t,
+    { doi: ieeeDoi2, title: "Diplomat Preprint Paper", authors: ["Jane Li"], year: 2013, venue: "INFOCOM", url: "https://author.example.edu/preprint.pdf" },
+    async (rawUrl) => {
+      const u = String(rawUrl);
+      if (u.includes("author.example.edu")) {
+        // 模拟作者主页预印本：无 DOI 且首页信息不足导致无法发布
+        return new Response(pdf(page("Draft manuscript without metadata")), {
+          status: 200,
+          headers: { "content-type": "application/pdf" },
+        });
+      }
+      if (u === "https://doi.org/" + ieeeDoi2) {
+        return new Response(pdf(info("/DOI (" + ieeeDoi2 + ")"), page("Diplomat Preprint Paper", "Jane Li")), {
+          status: 200,
+          headers: { "content-type": "application/pdf" },
+        });
+      }
+      return new Response("not found", { status: 404 });
+    },
+  );
+  assert.equal(preprintFallback.result.status, "added", JSON.stringify(preprintFallback.result));
+  assert.equal(preprintFallback.result.identity, "verified");
+  assert.ok(preprintFallback.record.evidence.manifest.warnings.some((w) => w.includes("fell back to https://doi.org/" + ieeeDoi2)));
 });

@@ -102,8 +102,10 @@ function asPositiveRound(value: unknown): number | null {
 }
 
 function categoryOf(value: unknown): LiteratureCorpusCategory | null {
-  return typeof value === "string" && (literatureCorpusCategoryValues as readonly string[]).includes(value)
-    ? (value as LiteratureCorpusCategory)
+  if (typeof value !== "string") return null;
+  const normalized = value.trim().toLowerCase();
+  return (literatureCorpusCategoryValues as readonly string[]).includes(normalized)
+    ? (normalized as LiteratureCorpusCategory)
     : null;
 }
 
