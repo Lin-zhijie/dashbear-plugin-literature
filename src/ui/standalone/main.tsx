@@ -1,3 +1,4 @@
+import { SideRailHandle } from "@dashbear/ui-tokens/side-rail";
 import { useReaderList } from "../ReaderList.js";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { PluginGuidanceSnapshot, PluginHostBridge, PluginRuntimeDependencyStatus, WorkspaceScope } from "../../types/plugin-contract.js";
@@ -171,7 +172,7 @@ export const LiteratureStandaloneApp: React.FC = () => {
       if(id!==stateRequest.current)return;
       setServerState(next);
     } catch (err) {
-      showToast(err instanceof Error ? err.message : "连接文献台服务失败", "error");
+      showToast(err instanceof Error ? err.message : "连接文献服务失败", "error");
     }
   }, [showToast]);
 
@@ -279,7 +280,7 @@ export const LiteratureStandaloneApp: React.FC = () => {
     if (!guidance) return;
     setGuidanceCreating(false);
     if (selectedGuidanceId === "__philosophy__") {
-      setDraftTitle("文献台使用哲学与工具总览");
+      setDraftTitle("文献插件使用哲学与工具总览");
       setDraftSummary("");
       setDraftTriggers("");
       setDraftContent(guidance.philosophy);
@@ -340,7 +341,7 @@ export const LiteratureStandaloneApp: React.FC = () => {
       }
       setGuidanceEditing(false);
       setGuidanceCreating(false);
-      showToast("已保存文献台指导定制", "success");
+      showToast("已保存文献插件指导定制", "success");
     } catch (err) {
       showToast(err instanceof Error ? err.message : "保存失败", "error");
     } finally {
@@ -405,7 +406,7 @@ export const LiteratureStandaloneApp: React.FC = () => {
             <div style={{ display: "flex", alignItems: "center", gap: 9, minWidth: 0 }}>
               <span className="literature-ws-mark">文</span>
               <div style={{ minWidth: 0 }}>
-                <div className="literature-ws-name">{serverState?.scope.displayName || "文献台"}</div>
+                <div className="literature-ws-name">{serverState?.scope.displayName || "文献"}</div>
                 <div className="literature-ws-sub">{serverState?.scope.workspaceRoot || "连接中…"}</div>
               </div>
             </div>
@@ -447,7 +448,7 @@ export const LiteratureStandaloneApp: React.FC = () => {
             className={`literature-nav-item ${tab === "workspace" ? "active" : ""}`}
             onClick={() => navigateTab("workspace")}
           >
-            <span>▣</span><span>文献台</span>
+            <span>▣</span><span>文献</span>
           </button>
           <button
             type="button"
@@ -469,7 +470,7 @@ export const LiteratureStandaloneApp: React.FC = () => {
           <div className="literature-status-row">
             <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
               <span className={`db-dot ${serverState ? "ok" : "warn"}`} />
-              <span>{serverState?"文献台已连接":"连接中…"}</span>
+              <span>{serverState?"文献服务已连接":"连接中…"}</span>
             </span>
             <span style={{ fontSize: 11 }}>v{serverState?.version ?? "0.2"}</span>
           </div>
@@ -497,7 +498,7 @@ export const LiteratureStandaloneApp: React.FC = () => {
             initialState={navRef.current.literature}
             navigationRequest={literatureNavRequest}
             onNavigate={handleLiteratureNavigate}
-            title="DashBear 文献台插件"
+            title="DashBear 文献"
           />
         )}
 
@@ -508,9 +509,9 @@ export const LiteratureStandaloneApp: React.FC = () => {
                 <div style={{ minWidth: 0 }}>
                   <div style={{ fontSize: 13.5, fontWeight: 650 }}>
                     {guidanceCreating
-                      ? "新建自定义文献台指导"
+                      ? "新建自定义文献插件指导"
                       : selectedGuidanceId === "__philosophy__"
-                        ? "文献台使用哲学与工具总览"
+                        ? "文献插件使用哲学与工具总览"
                         : selectedGuidanceEntry?.title ?? ""}
                   </div>
                 </div>
@@ -616,8 +617,9 @@ export const LiteratureStandaloneApp: React.FC = () => {
               )}
             </section>
             <aside className="literature-list-pane" {...guidanceList.panel}>
+              <SideRailHandle />
               <div className="literature-list-head">
-                <span style={{ fontSize: 12, fontWeight: 600 }}>文献台指导与 Playbook</span>
+                <span style={{ fontSize: 12, fontWeight: 600 }}>文献插件指导与 Playbook</span>
                 <button type="button" className="db-btn sm" onClick={() => { startCreateGuidance(); guidanceList.select(); }}>+ 新建</button>
                 {guidanceList.close}
               </div>
@@ -627,7 +629,7 @@ export const LiteratureStandaloneApp: React.FC = () => {
                   className={`literature-list-item ${!guidanceCreating && selectedGuidanceId === "__philosophy__" ? "active" : ""}`}
                   onClick={() => { navigateGuidance("__philosophy__"); guidanceList.select(); }}
                 >
-                  <div className="literature-list-item-title">文献台使用哲学与工具总览</div>
+                  <div className="literature-list-item-title">文献插件使用哲学与工具总览</div>
                   <div className="literature-list-item-meta">
                     <span>bootstrap 入口</span>
                     {guidance?.philosophyOverridden && <span className="db-pill amber">已定制</span>}
@@ -698,7 +700,7 @@ export const LiteratureStandaloneApp: React.FC = () => {
 
               <section className="literature-panel">
                 <h3>外部运行时依赖自检</h3>
-                <p className="literature-panel-desc">缺失可选依赖不阻塞文献台启动，仅影响动态页面无头浏览器下载。</p>
+                <p className="literature-panel-desc">缺失可选依赖不阻塞文献插件启动，仅影响动态页面无头浏览器下载。</p>
                 {serverState.runtime.map(dep => (
                   <div key={dep.id} className="literature-client-row">
                     <div>

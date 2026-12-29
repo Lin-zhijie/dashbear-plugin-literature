@@ -1,6 +1,6 @@
-# 文献台预编译版
+# 文献插件预编译版
 
-在 Windows 安装版 DashBear 的「插件管理」中选择「安装文献台」。工作台从文献台自己的 GitHub Releases 下载对应版本，核对 SHA-256 后加载界面、后端和文献专家，并配置 `dashbear-literature` 命令。安装主程序时不选插件。首次安装和在线更新需要联网。工作台提供 Node 运行环境，无需单独安装 Node、克隆源码或运行 npm。
+在 Windows 安装版 DashBear 的「插件管理」中选择「安装文献」。工作台从文献插件自己的 GitHub Releases 下载对应版本，核对 SHA-256 后加载界面、后端和文献专家，并配置 `dashbear-literature` 命令。安装主程序时不选插件。首次安装和在线更新需要联网。工作台提供 Node 运行环境，无需单独安装 Node、克隆源码或运行 npm。
 
 在支持专家会话的 DashBear 中，文献专家默认直接读写本课题的 `literature/`。会话私有目录可放临时材料，关联 Run 后还可在其中保留过程证据。会话命令可省略 `--root`。
 

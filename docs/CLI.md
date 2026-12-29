@@ -1,4 +1,4 @@
-# 文献台命令行指南
+# 文献插件命令行指南
 
 [返回首页](../README.md) · [查询待下载论文](#查询待下载论文) · [导入与迁移](#导入与迁移) · [安装与维护](#安装与维护)
 
@@ -33,7 +33,7 @@ dashbear-literature library list --root . --round 2 --pending-downloads --json
 
 在线 `add` 使用 DOI、PMID 或 arXiv 编号补齐题名、作者、年份和出版物，优先保留用户输入。`--metadata-only` 仍会查书目，`--dry-run` 不联网。来源不可用时，已核验的 PDF 可补题名和作者，具体字段见 `evidence.pdfFields` 和 `field_sources`。
 
-要补全文，可用原标识再次调用 `add`，或导入已取得的 PDF。文献台按文件现状判断待下载状态。目录内已有 `paper.pdf` 或已登记外部引用的条目会移出清单。文件存在与身份核验是两项独立信息。
+要补全文，可用原标识再次调用 `add`，或导入已取得的 PDF。文献插件按文件现状判断待下载状态。目录内已有 `paper.pdf` 或已登记外部引用的条目会移出清单。文件存在与身份核验是两项独立信息。
 
 ```sh
 dashbear-literature add --root . --arxiv-id 1706.03762 --engine http
@@ -66,7 +66,7 @@ dashbear-literature library check --root . --out check.json
 
 ## 下载环境与代理
 
-`add` 默认使用 `--engine auto`。下载浏览器引擎依赖 Python、Playwright 和 Chromium，在文献台能调用的 Python 环境中安装。纯 HTTP 下载可直接用 `--engine http`。
+`add` 默认使用 `--engine auto`。下载浏览器引擎依赖 Python、Playwright 和 Chromium，在文献插件能调用的 Python 环境中安装。纯 HTTP 下载可直接用 `--engine http`。
 
 ```sh
 python -m pip install playwright

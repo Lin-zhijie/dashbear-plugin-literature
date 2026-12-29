@@ -18,7 +18,7 @@
 ### 第 1 步：复用已有文献库，先盘点再动手
 - **动作**：动手检索或下载前，运行 `dashbear-literature library list --root W --json`（必要时加 `--pending-downloads`），摸清工作区 `literature/papers/**` 已收录论文、分组结构、已有调研轮次与缺失材料（缺 PDF、未核验、core 缺 `report-ai.md`）。对已入库但缺正文且 `record.json` 无 `evidence.downloadStatus`（前轮未曾实测）或仅遇偶发 404/超时的条目，直接重跑 `dashbear-literature add --root W --doi <DOI>` 尝试在线补下。
 - **约束**：
-  - **仅执行 `library list` 扫一眼目录不算完成调研**：若现有库未覆盖当前细分子方向（或遇到创新性瓶颈、准备立项/投稿），必须立即进入第 2–3 步实质补库并精读核心原文，严禁绕开文献台只靠网页短摘要推进科研。
+  - **仅执行 `library list` 扫一眼目录不算完成调研**：若现有库未覆盖当前细分子方向（或遇到创新性瓶颈、准备立项/投稿），必须立即进入第 2–3 步实质补库并精读核心原文，严禁绕开文献插件只靠网页短摘要推进科研。
   - 已核验正文直接复用。导入、分组与补正文见 `entryId=gent_lit_corpus_practice`。
 
 ### 第 2 步：多源正交检索与引文滚雪球（多轮收敛）

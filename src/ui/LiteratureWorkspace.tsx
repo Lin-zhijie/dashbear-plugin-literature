@@ -1,3 +1,4 @@
+import { SideRailHandle, useSideRailWidth } from "@dashbear/ui-tokens/side-rail";
 import { useReaderList } from "./ReaderList.js";
 import { useExternalPdf, useSelectedText } from "./selected-material.js";
 import { materialIssues } from "../core/attention.js";
@@ -18,6 +19,7 @@ import {
   pageContextSignature,
   resolveLiteratureOpenObject,
   selectLiteraturePageContext,
+  readingLocation,
   type LiteratureBriefingPageView,
   literatureObjectLink,
   targetContextKey,
@@ -50,8 +52,7 @@ function nearestVisibleHeading(scroller: HTMLElement): string | null {
       if (rect.bottom > bounds.top && rect.top < bounds.bottom) current = first;
     }
   }
-  const text = current?.textContent?.replace(/\s+/g, " ").trim();
-  return text ? text.slice(0, 120) : null;
+  return current ? String(Array.prototype.indexOf.call(headings, current) + 1) : null;
 }
 
 /** 只在详情页明确保存，不根据文件状态或打开标签自动分诊。 */
@@ -380,6 +381,8 @@ export const LiteratureWorkspace: React.FC<LiteratureWorkspaceProps> = ({
     return ()=>observer.disconnect();
   },[]);
   const narrow=rootWidth<900;
+  // Reserve the catalog minimum (352px), card padding, border and a scrollbar.
+  const floatingGroups = rootWidth < useSideRailWidth() + 410;
   const [browseGroups, setBrowseGroups] = useState(false);
   const browsing = viewState.view === "browse";
   const sidebar = browsing ? browseGroups : sidebarChoice ?? !narrow;
@@ -1120,12 +1123,13 @@ export const LiteratureWorkspace: React.FC<LiteratureWorkspaceProps> = ({
       activeSection,
     ],
   );
-  const pageContextKey = pageContextSignature(pageContext);
+  const overlay = readmeOpen ? "readme" : newBriefingOpen ? "create" : panel ?? (!pageContextReady ? "loading" : null);
+  const position = readingLocation(pageContext, viewState.view, paperView, overlay, pages ? currentPage + 1 : 0, pendingOnly);
+  const pageContextKey = pageContextSignature(position);
   const pageContextCallbackRef = useRef(onPageContextChange);
   pageContextCallbackRef.current = onPageContextChange;
   useEffect(() => {
-    if (!pageContextReady) return;
-    pageContextCallbackRef.current?.(pageContext);
+    pageContextCallbackRef.current?.(position);
   }, [pageContextReady, pageContextKey, onPageContextChange]);
   useEffect(() => {
     if (!opening || opening.seq !== openObjectRequest?.seq || !pageContextReady) return;
@@ -1157,8 +1161,8 @@ export const LiteratureWorkspace: React.FC<LiteratureWorkspaceProps> = ({
       <div className="literature-body" {...(modalOpen ? { inert: true } : {})}>
       <header className="literature-toolbar">
         <div className="literature-toolbar-left">
-          <h1 className="literature-title">{title ?? (embedded ? "文献台" : "DashBear 文献台插件")}</h1>
-          <div className="db-seg" role="tablist" aria-label="文献台视图">
+          <h1 className="literature-title">{title ?? (embedded ? "文献" : "DashBear 文献")}</h1>
+          <div className="db-seg" role="tablist" aria-label="文献视图">
             <button
               type="button"
               role="tab"
@@ -1219,7 +1223,7 @@ export const LiteratureWorkspace: React.FC<LiteratureWorkspaceProps> = ({
           )}
           {!(corpusEmpty && viewState.view === "catalog") && <button className="db-btn primary" disabled={!scan} onClick={()=>setPanel("add")}>＋ 收录论文</button>}
           {embedded ? (
-            // 宿主顶栏已有课题名、全局刷新与「打开文献台主页」，这里不再重复壳层信息。
+            // 宿主顶栏已有课题名、全局刷新与「打开文献主页」，这里不再重复壳层信息。
             <MoreMenu items={[
               { label: "语料总览", onSelect: () => void openReadmeModal() },
               ...(pageContext ? [{ label: "复制材料链接", onSelect: () => void copyMaterialLink() }] : []),
@@ -1334,7 +1338,7 @@ export const LiteratureWorkspace: React.FC<LiteratureWorkspaceProps> = ({
         </div>
       )}
 
-      {viewState.view!=="briefings" && <div className="lit-library-layout">
+      {viewState.view!=="briefings" && <div className="lit-library-layout" data-floating-groups={floatingGroups}>
       {/* VIEW 1: CATALOG */}
       {viewState.view === "catalog" && (
         <div className="literature-catalog-wrap">
@@ -1386,14 +1390,22 @@ export const LiteratureWorkspace: React.FC<LiteratureWorkspaceProps> = ({
                     </span>
                   </div>
                 ) : (
-                  <table className="literature-table" data-testid="literature-catalog-table">
+                  <div className="literature-table-viewport">
+                  <table className="literature-table" data-testid="literature-catalog-table"
+                    style={{
+                      "--round": `${colWidths.round}px`,
+                      "--category": `${colWidths.category}px`,
+                      "--title": colWidths.title === DEFAULT_COL_WIDTHS.title ? undefined : `${colWidths.title}px`,
+                      "--venue": `${colWidths.venue}px`,
+                      "--materials": `${colWidths.materials}px`,
+                    } as React.CSSProperties}>
                     <colgroup>
-                      <col style={{width:38}} />
-                      <col style={{ width: colWidths.round }} />
-                      <col style={{ width: colWidths.category }} />
-                      <col style={{ width: colWidths.title === DEFAULT_COL_WIDTHS.title ? undefined : colWidths.title }} />
-                      <col style={{ width: colWidths.venue }} />
-                      <col style={{ width: colWidths.materials }} />
+                      <col className="lit-col-check" />
+                      <col className="lit-col-round" />
+                      <col className="lit-col-category" />
+                      <col className="lit-col-title" />
+                      <col className="lit-col-venue" />
+                      <col className="lit-col-materials" />
                     </colgroup>
                     <thead>
                       <tr>
@@ -1449,7 +1461,13 @@ export const LiteratureWorkspace: React.FC<LiteratureWorkspaceProps> = ({
                           <td>
                             <div className="literature-paper-title" title={entry.name || entry.key}>{entry.name || entry.key}</div>
                             <div className="literature-paper-summary" title={entry.summary || undefined}>{entry.summary || "尚无简介"}</div>
-                            <div className="literature-paper-compact">{[entry.keyInfo.year, entry.keyInfo.venue, entry.category ? (CATEGORY_LABELS[entry.category] ?? entry.category) : null].filter(Boolean).join(" · ") || "—"}</div>
+                            <div className="literature-paper-compact">
+                              <span className="literature-paper-role">
+                                {entry.provenance.surveyRound && `R${entry.provenance.surveyRound} · `}
+                                {entry.category ? (CATEGORY_LABELS[entry.category] ?? entry.category) : "未分类"} ·{" "}
+                              </span>
+                              {[entry.keyInfo.year, entry.keyInfo.venue, ...(entry.groupNames ?? [])].filter(Boolean).join(" · ") || "—"}
+                            </div>
                           </td>
                           <td>
                             <div className="literature-paper-venue" title={entry.keyInfo.venue || undefined}>
@@ -1487,6 +1505,7 @@ export const LiteratureWorkspace: React.FC<LiteratureWorkspaceProps> = ({
                       ))}
                     </tbody>
                   </table>
+                  </div>
                 )}
               </div>
             </>
@@ -1707,6 +1726,7 @@ export const LiteratureWorkspace: React.FC<LiteratureWorkspaceProps> = ({
             )}
           </section>
           <aside className="literature-list-pane" {...readerList.panel}>
+            <SideRailHandle />
             <div className="literature-list-head">
               <div className="db-seg">
                 {(["category", "group", "year", "round"] as LiteratureGroupBy[]).map(g => (
@@ -1825,6 +1845,7 @@ export const LiteratureWorkspace: React.FC<LiteratureWorkspaceProps> = ({
             )}
           </section>
           <aside className="literature-list-pane" {...readerList.panel}>
+            <SideRailHandle />
             <div className="literature-list-head">
               <span style={{ fontSize: 12, fontWeight: 600 }}>报告</span>
               <span style={{ fontSize: 11.5, color: "var(--muted)" }}>{reportCount ?? "…"} 份</span>

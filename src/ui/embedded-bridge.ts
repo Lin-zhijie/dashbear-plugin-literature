@@ -1,3 +1,4 @@
+import { connectSideRail } from "@dashbear/ui-tokens/side-rail";
 /**
  * 嵌入式宿主桥：把大核宿主（iframe 父窗口）的 postMessage 通道适配为统一的 PluginHostBridge。
  *
@@ -15,6 +16,7 @@ export const PLUGIN_BRIDGE_PROTOCOL = "dashbear-plugin-bridge/v1";
 
 export interface EmbeddedBridgeInit {
   scope: WorkspaceScope;
+  sideRailWidth?: number;
   theme: "light" | "dark";
   accent: string;
   title: string;
@@ -255,6 +257,7 @@ export class PostMessageHostBridge implements PluginHostBridge {
   };
 
   private applyInit(payload: Partial<EmbeddedBridgeInit>): void {
+    connectSideRail(payload.sideRailWidth, width => this.emit("side-rail-width", { width }));
     if (payload.scope) this.scopeValue = payload.scope;
     if (typeof payload.theme === "string") this.themeValue = payload.theme;
     if (typeof payload.accent === "string") this.accentValue = payload.accent;
@@ -298,6 +301,7 @@ export class PostMessageHostBridge implements PluginHostBridge {
   private dispatchEvent(data: Record<string, unknown>): void {
     const event = typeof data.event === "string" ? data.event : "";
     const payload = (data.payload ?? {}) as Record<string, unknown>;
+    if (event === "side-rail-width" && this.initialized) connectSideRail(payload.width);
     if (event === "theme") {
       const theme = payload.theme === "dark" ? "dark" : "light";
       const accent = typeof payload.accent === "string" ? payload.accent : this.accentValue;

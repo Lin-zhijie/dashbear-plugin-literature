@@ -34,6 +34,7 @@
 /* 顶区：视图切换 · 搜索 · 主操作。嵌入态不再重复宿主顶栏已有的课题名与全局刷新。 */
 .literature-toolbar {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 10px;
   padding: 8px 16px;
@@ -77,6 +78,8 @@
 
 .literature-toolbar-actions {
   display: flex;
+  flex-wrap: wrap;
+  max-width: 100%;
   align-items: center;
   gap: 6px;
   flex: none;
@@ -148,6 +151,7 @@
 
 .literature-issues-strip {
   display: flex;
+  overflow-wrap: anywhere;
   align-items: center;
   gap: 8px;
   padding: 7px 18px;
@@ -173,7 +177,6 @@
   padding: 10px 16px 14px;
   gap: 8px;
   overflow: hidden;
-  container: lit-cat / inline-size;
 }
 
 .literature-cat-row {
@@ -231,8 +234,10 @@
 .literature-empty-actions .db-btn { flex: none; }
 
 .literature-paper-dash { color: var(--muted); }
+.literature-paper-role { display: none; }
 .literature-paper-compact {
   display: none;
+  overflow-wrap: anywhere;
   margin-top: 3px;
   font-size: 11.5px;
   color: var(--muted);
@@ -247,13 +252,28 @@
   background: var(--card);
 }
 
+/* 在滚动区里面测量，避免把竖向滚动条算进表格宽度。 */
+.literature-table-viewport { container: lit-table / inline-size; }
 .literature-table {
+  /* 列宽是偏好值。按卡片扣除滚动条后的可用宽度分配，放大后恢复原偏好。 */
+  --check-w: 38px;
+  --round-w: clamp(60px, var(--round), 10cqi);
+  --category-w: clamp(68px, var(--category), 12cqi);
+  --venue-w: clamp(104px, var(--venue), 20cqi);
+  --materials-w: clamp(132px, var(--materials), max(150px, 23cqi));
+  --title-room: calc(100cqi - var(--check-w) - var(--round-w) - var(--category-w) - var(--venue-w) - var(--materials-w));
   width: 100%;
-  min-width: 740px;
+  min-width: 352px;
   table-layout: fixed;
   border-collapse: collapse;
   font-size: 12.5px;
 }
+.lit-col-check { width: var(--check-w); }
+.lit-col-round { width: var(--round-w); }
+.lit-col-category { width: var(--category-w); }
+.lit-col-title { width: clamp(158px, var(--title, var(--title-room)), var(--title-room)); }
+.lit-col-venue { width: var(--venue-w); }
+.lit-col-materials { width: var(--materials-w); }
 
 .literature-table th {
   position: sticky;
@@ -309,6 +329,7 @@
 }
 
 .literature-table td {
+  overflow-wrap: anywhere;
   padding: 10px 12px;
   border-bottom: 1px solid var(--line-2);
   vertical-align: top;
@@ -370,6 +391,7 @@
   flex-wrap: wrap;
   gap: 4px;
 }
+.literature-table .db-pill { max-width: 100%; white-space: normal; }
 
 /* Browse Split View */
 .literature-browse-wrap,
@@ -394,7 +416,9 @@
 }
 
 .literature-list-pane {
-  width: clamp(270px, 26%, 300px);
+  position: relative;
+  box-sizing: border-box;
+  width: var(--db-side-rail-width, 336px);
   flex: none;
   display: flex;
   flex-direction: column;
@@ -514,6 +538,7 @@
 
 .literature-reader-meta {
   display: flex;
+  overflow-wrap: anywhere;
   flex-wrap: wrap;
   align-items: center;
   gap: 6px 10px;
@@ -524,6 +549,7 @@
 
 .literature-reader-tabs {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 10px;
@@ -531,6 +557,7 @@
   border-bottom: 1px solid var(--line-2);
   flex: none;
 }
+.literature-reader-tabs > div { flex-wrap: wrap; min-width: 0; }
 
 .literature-reader-body {
   flex: 1;
@@ -541,7 +568,7 @@
 
 .literature-reader-body.split-view {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
 }
 
 .literature-pdf-frame {
@@ -601,11 +628,12 @@
   flex: 1;
   min-height: 0;
   position: relative;
-  container: lit-lib / inline-size;
 }
 .lit-library-layout > :first-child { min-width: 0; }
 .lit-tree {
-  width: clamp(208px, 20%, 280px);
+  position: relative;
+  box-sizing: border-box;
+  width: var(--db-side-rail-width, 336px);
   display: flex;
   flex: none;
   flex-direction: column;
@@ -643,20 +671,17 @@ button.lit-disclose { height: 30px; }
 .lit-tree-link span { overflow-wrap: anywhere; }
 .lit-tree-link small { margin-left: auto; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
 .lit-library-layout input[type="checkbox"] { accent-color: var(--accent); cursor: pointer; }
-.lit-export { flex: none; flex-wrap: wrap; font-size: 12px; color: var(--muted); min-height: 26px; }
+.lit-export { max-width: 100%; flex-wrap: wrap; font-size: 12px; color: var(--muted); min-height: 26px; }
 .lit-export .db-btn { flex: none; }
 .literature-cat-row .lit-export { margin-left: auto; }
 .lit-export .db-select { margin-left: auto; min-height: 26px; height: 26px; padding-block: 0; }
 
 /* 窄窗：按插件内容区宽度逐级收起次要信息，正文与标题优先。 */
 @container lit-root (max-width: 940px) {
-  .literature-toolbar { flex-wrap: wrap; row-gap: 6px; }
+  .literature-toolbar { row-gap: 6px; }
   /* 独立态标题在窄窗让位给搜索与操作；侧栏已有「文献台」入口。 */
   .literature-title { display: none; }
   .literature-search { flex-basis: 160px; }
-  .literature-toolbar-actions,
-  .literature-reader-tabs,
-  .literature-reader-tabs > div { flex-wrap: wrap; }
   .literature-reader-head { max-height: 28vh; overflow: auto; }
 }
 @container lit-root (max-width: 760px) {
@@ -668,26 +693,27 @@ button.lit-disclose { height: 30px; }
   .literature-summary-stat { margin-left: 0; white-space: normal; }
   .literature-briefings-wrap, .literature-browse-wrap { padding: 6px 10px; }
 }
-@container lit-lib (max-width: 850px) {
-  .lit-tree { width: 178px; }
+.lit-library-layout[data-floating-groups="true"] > .lit-tree {
+  max-width: 100%;
+  position: absolute;
+  inset: 0 0 0 auto;
+  z-index: 3;
+  box-shadow: -6px 0 18px color-mix(in srgb, var(--fg) 10%, transparent);
 }
-@container lit-lib (max-width: 650px) {
-  .lit-tree {
-    position: absolute;
-    inset: 0 0 0 auto;
-    z-index: 3;
-    box-shadow: -6px 0 18px color-mix(in srgb, var(--fg) 10%, transparent);
-  }
+/* 窄列表逐步把书目信息并入标题下方，始终保留材料和操作。 */
+@container lit-table (max-width: 780px) {
+  .literature-table :is(th, td) { padding-inline: 7px; }
 }
-/* 列表放不下时隐藏轮次与场馆列，年份、场馆、角色并入标题下方的一行。 */
-@container lit-cat (max-width: 720px) {
-  .literature-table { min-width: 0; }
-  .literature-table :is(col, th, td):nth-child(2),
+@container lit-table (max-width: 680px) {
+  .literature-table { --venue-w: 0px; }
   .literature-table :is(col, th, td):nth-child(5) { display: none; }
   .literature-paper-compact { display: block; }
 }
-@container lit-cat (max-width: 520px) {
+@container lit-table (max-width: 560px) {
+  .literature-table { --round-w: 0px; --category-w: 0px; }
+  .literature-table :is(col, th, td):nth-child(2),
   .literature-table :is(col, th, td):nth-child(3) { display: none; }
+  .literature-paper-role { display: inline; }
 }
 .literature-table :is(th,td):first-child { text-align: center; padding-inline: 4px; }
 

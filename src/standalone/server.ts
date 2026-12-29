@@ -328,7 +328,7 @@ export async function startLiteratureStandaloneServer(options: {
         const uiStat = await fs.stat(filePath).catch(() => undefined);
         if (!uiStat || !uiStat.isFile()) {
           res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
-          res.end("<!doctype html><html><body style='font-family:system-ui;padding:32px'><h2>文献台独立小核服务已运行</h2><p>Build UI with <code>npm run build:ui</code> to open the showcase.</p></body></html>");
+          res.end("<!doctype html><html><body style='font-family:system-ui;padding:32px'><h2>文献独立版服务已运行</h2><p>Build UI with <code>npm run build:ui</code> to open the showcase.</p></body></html>");
           return;
         }
         const ext = path.extname(filePath).toLowerCase();
@@ -351,7 +351,7 @@ export async function startLiteratureStandaloneServer(options: {
 
   const address = server.address();
   if (!address || typeof address === "string") {
-    throw new Error("文献台独立小核未绑定 TCP 端口");
+    throw new Error("文献独立版未绑定 TCP 端口");
   }
   const boundPort = address.port;
   config = {

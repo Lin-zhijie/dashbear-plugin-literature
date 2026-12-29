@@ -42,7 +42,7 @@ const list =
 const group = scopes + " ";
 const definitions: Record<string, [string, string, string, string]> = {
   "guide bootstrap": [
-    "读取文献台引导",
+    "读取文献插件引导",
     "显示使用原则、资产位置和经验目录",
     "",
     "",
@@ -500,7 +500,7 @@ export function helpFor(
   );
   if (!matches.length) throw new Error("未知命令 " + prefix);
   return [
-    "dashbear-literature · 文献台",
+    "dashbear-literature · 文献",
     ...matches.map(
       (c) =>
         "  " +

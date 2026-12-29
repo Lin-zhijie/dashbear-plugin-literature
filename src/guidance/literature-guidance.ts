@@ -59,7 +59,7 @@ export const LITERATURE_GUIDANCE_ENTRIES: readonly PluginGuidanceEntryMeta[] = [
     stages: ["planning", "discovery", "full_text", "synthesis"],
     artifactTypes: ["markdown", "pdf", "jsonl"],
     triggers: ["开展文献调研", "多轮文献补库", "立项选题与研究空白论证", "撰写领域综述与技术路线简报"],
-    prerequisites: ["已阅读文献台 bootstrap"],
+    prerequisites: ["已阅读文献插件 bootstrap"],
     acceptanceChecks: [
       "动手前先复用已有文献库并区分来源故障与真实零结果",
       "多轮引文滚雪球覆盖奠基、主流演进、近1-2年前沿与反证/局限",
@@ -79,7 +79,7 @@ export const LITERATURE_GUIDANCE_ENTRIES: readonly PluginGuidanceEntryMeta[] = [
     stages: ["full_text", "synthesis"],
     artifactTypes: ["pdf", "markdown"],
     triggers: ["精读单篇论文", "批量精读多篇核心论文", "写论文 AI 精读报告 report-ai.md", "从锚点论文提取关键工作与对照基线"],
-    prerequisites: ["已阅读文献台 bootstrap"],
+    prerequisites: ["已阅读文献插件 bootstrap"],
     acceptanceChecks: [
       "散放 PDF 已先执行 library prepare 规范目录，绝不向共享分组目录写报告",
       "已核验 PDF 身份与全文完整性，未通读正文严禁生成 report-ai.md",
@@ -214,7 +214,7 @@ export function resolveGuidanceDir(): string {
 
 export function buildLiteratureBootstrapPhilosophy(mode: PluginMode, expert = false): string {
   return [
-    "# DashBear 文献台",
+    "# DashBear 文献",
     expert
       ? "可直接读写本课题 literature/（未关联 Run 也可工作），--root W 可省略。沿用 cli.help 配套入口防 PATH 漂移。"
       : mode === "embedded"
@@ -236,7 +236,7 @@ export const LITERATURE_GUIDANCE_INSTRUCTIONS: readonly string[] = [
   "严禁绕过付费墙或验证码，严禁覆盖已有 paper.pdf；report-human.md 对 AI 严格只读。",
   "本机默认 useSystemProxy=false 直连校园网/机构 IP 属于合法机构订阅访问：凡 core 或重点候选论文（含 IEEE、Springer、中文核心等），必须先实际调用 dashbear-literature add 在线尝试拉取并留下下载回执，严禁未经实测凭「非 OA / 付费墙」先验跳过或用 --metadata-only 交差；已有缺正文书目亦可直接重跑 dashbear-literature add --root W --doi <DOI> 在线补下。",
   "不得凭文件存在或摘要隐式判定阅读深度：必须通过 library triage 显式记录分诊，且严禁用摘要冒充全文精读。",
-  "交付或引用论文、精读与简报时，在嵌入模式优先通过主干 research_get_topic(topicId, link={type:\"plugin\", pluginId:\"literature\", kind:\"paper\"|\"briefing\"|\"material\", key, path?, page?}) 生成可点击产物链接，便于研究者在侧栏预览或一键打开文献台。",
+  "交付或引用论文、精读与简报时，在嵌入模式优先通过主干 research_get_topic(topicId, link={type:\"plugin\", pluginId:\"literature\", kind:\"paper\"|\"briefing\"|\"material\", key, path?, page?}) 生成可点击产物链接，便于研究者在侧栏预览或一键打开文献。",
 ];
 
 export interface LiteratureGuidanceQuery {
@@ -542,7 +542,7 @@ export class LiteratureGuidanceProvider {
     const hasCustomPhilosophy = typeof store.customPhilosophy === "string" && store.customPhilosophy.trim().length > 0;
     return {
       pluginId: "literature",
-      pluginTitle: runtimeMode === "standalone" ? "DashBear 文献台插件" : "文献台",
+      pluginTitle: runtimeMode === "standalone" ? "DashBear 文献" : "文献",
       bootstrapTool: runtimeMode === "embedded" ? 'literature_get_guidance(category="bootstrap")' :
         pairedCli().bootstrap ?? "缺少配套 CLI",
       philosophy: hasCustomPhilosophy ? store.customPhilosophy! : builtinPhilosophy,

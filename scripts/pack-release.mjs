@@ -125,12 +125,12 @@ try {
   assert.equal(kit.version, lock["node_modules/@dashbear/document-kit"].version);
   packages.add("@dashbear/document-kit");
   packages.add("pdfjs-dist");
-  const notices = ["# 文献台分发组件", "", "PDF.js 所附字体、字符映射和 WebAssembly 组件的许可文件随资源保存在 dist-ui/pdfjs/。", ""];
+  const notices = ["# 文献分发组件", "", "PDF.js 所附字体、字符映射和 WebAssembly 组件的许可文件随资源保存在 dist-ui/pdfjs/。", ""];
   for (const pkg of [...packages].sort()) {
     const dir = "node_modules/" + pkg;
     const meta = json(dir + "/package.json");
     assert.equal(lock[dir]?.version, meta.version, "请按锁文件安装 " + pkg);
-    if (pkg === "@dashbear/document-kit") {
+    if (pkg === "@dashbear/document-kit" || pkg === "@dashbear/ui-tokens") {
       notices.push("- " + pkg + " " + meta.version + " 由 DashBear 主平台提供，采用 Apache-2.0。许可文本见 dist-ui/pdfjs/LICENSE。");
       continue;
     }

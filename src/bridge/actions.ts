@@ -447,7 +447,7 @@ export async function handleLiteratureBridgeAction(
     case "overview.summary": {
       const scan = await scanLiteratureCorpus(scope.workspaceRoot);
       return {
-        title: "文献台",
+        title: "文献",
         metrics: [
           { label: "入库论文", value: scan.counts.entries },
           { label: "PDF 就绪", value: scan.counts.withPdf },

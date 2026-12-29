@@ -1,3 +1,4 @@
+import { SideRailHandle } from "@dashbear/ui-tokens/side-rail";
 import React, { useState } from "react";
 import type { PluginHostBridge } from "../types/plugin-contract.js";
 import type { Catalog } from "../library/catalog.js";
@@ -105,6 +106,7 @@ export function GroupSidebar({
   }
   return (
     <aside className="lit-tree" aria-label="分组导航">
+      <SideRailHandle />
       <div className="lit-tree-head">
         <strong>分组</strong>
         <button

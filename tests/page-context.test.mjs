@@ -12,6 +12,7 @@ import {
   pageContextSignature,
   preferredPaperDocTab,
   resolveLiteratureOpenObject,
+  readingLocation,
   selectLiteraturePageContext,
 } from "../src/ui/page-context.ts";
 
@@ -473,4 +474,20 @@ test("open-object supports unambiguous keys and classifies requests for readines
   assert.equal(classifyLiteratureOpenObjectRequest({ key: `literature:paper:${paper.key}` }).kind, "paper");
   assert.equal(classifyLiteratureOpenObjectRequest({ key: "unknown" }).kind, "unknown-key");
   assert.equal(classifyLiteratureOpenObjectRequest({}).kind, "empty");
+});
+
+test("automatic location follows overlays, lists, headings and PDF without selections or citation detail", () => {
+  const paper = buildPaperPageContext(paperEntry({ name: "https://private" }));
+  const at = (view, options, overlay = null) => readingLocation(view === "catalog" ? null : paper, view, options, overlay, 2, true);
+  assert.equal(at("catalog", {}).title, "待下载论文");
+  assert.equal(at("catalog", {}).location, "第 2 页");
+  assert.equal(at("browse", {}, "add").title, "收录论文");
+  assert.equal(at("browse", {}, "loading").path, undefined);
+  const pdf = at("browse", { docTab: "pdf", pdfPage: 7 });
+  assert.equal(pdf.location, "PDF 正文 · 第 7 页");
+  assert.notEqual(pageContextSignature(pdf), pageContextSignature(at("browse", { docTab: "pdf", pdfPage: 8 })));
+  const notes = at("browse", { docTab: "human", section: "2", comparingPdf: true, pdfPage: 8 });
+  assert.equal(notes.location, "人类笔记 · 第 2 节 · 对照 PDF · 第 8 页");
+  assert.doesNotMatch(JSON.stringify(notes), /private|Lovelace|revision|detail|selection/);
+  assert.equal(at("briefings", { section: "private text", docTab: "pdf", pdfPage: 7 }).location, "领域简报");
 });

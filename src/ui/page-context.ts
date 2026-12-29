@@ -17,6 +17,7 @@ export interface LiteraturePageContext {
   revision?: string;
   selection?: string;
   dirty?: boolean;
+  location?: string;
   detail?: string;
 }
 
@@ -260,11 +261,48 @@ export function selectLiteraturePageContext(input: LiteraturePageContextSelector
   return null;
 }
 
+/** Only identifiers and reader coordinates cross the automatic location bridge. */
+export function readingLocation(
+  material: LiteraturePageContext | null,
+  view: LiteraturePageContextView,
+  { docTab, comparingPdf, pdfPage, section }: LiteraturePaperPageView,
+  overlay: "groups" | "add" | "readme" | "create" | "loading" | null,
+  page: number,
+  pending: boolean,
+): LiteraturePageContext {
+  if (overlay) return {
+    key: `literature:view:${overlay}`,
+    title: { groups: "管理分组", add: "收录论文", readme: "语料总览", create: "新建报告", loading: "定位中" }[overlay],
+  };
+  if (!material) return {
+    key: `literature:view:${view}`,
+    title: { catalog: pending ? "待下载论文" : "整体列表", browse: "分门别类", briefings: "报告列表" }[view],
+    ...(view === "catalog" && page > 0 ? { location: `第 ${page} 页` } : {}),
+  };
+  const { key, title, path, dirty } = material;
+  const briefing = view === "briefings";
+  const parts = [briefing ? "领域简报" : docTab ? PAPER_DOC_TAB_LABELS[docTab] : "论文"];
+  if (!dirty && section && /^[1-9]\d{0,6}$/.test(section)) parts.push(`第 ${section} 节`);
+  if (!briefing && (docTab === "pdf" || comparingPdf)) {
+    const n = positivePageNumber(pdfPage);
+    if (comparingPdf) parts.push("对照 PDF");
+    if (n) parts.push(`第 ${n} 页`);
+  }
+  return {
+    key,
+    title: /(?:\w+:\/\/|www\.|[\x00-\x1f\x7f]|[\\]|[\w.+-]+@)/i.test(title) ? parts[0]! : title.slice(0, 160),
+    ...(path ? { path } : {}),
+    ...(dirty ? { dirty } : {}),
+    location: parts.join(" · ").slice(0, 80),
+  };
+}
+
 export function pageContextSignature(context: LiteraturePageContext | null): string {
   if (!context) return "null";
   return JSON.stringify([
     context.key,
     context.title,
+    context.location ?? null,
     context.path ?? null,
     context.revision ?? null,
     context.selection ?? null,

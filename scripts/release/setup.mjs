@@ -27,7 +27,7 @@ const { createDashBearPlugin } = await import("../dist/dashbear-entry.js");
 assert.equal(createDashBearPlugin().manifest.version, release.version);
 const run = (...args) => execFileSync(process.execPath, args, { cwd: root, windowsHide: true, encoding: "utf8" });
 assert.deepEqual(JSON.parse(run("dist/cli/main.js", "--help", "--json")).catalog, read(manifest.cli.catalog));
-console.log("文献台 " + manifest.version + " 已就绪。");
+console.log("文献 " + manifest.version + " 已就绪。");
 if (!process.argv.includes("--embedded")) {
   process.stdout.write(run("scripts/install-cli.mjs"));
   console.log('独立运行请执行 node dist/standalone/cli.js --root "<课题目录>" --open');

@@ -9,10 +9,10 @@ export const LITERATURE_TOOL_NAMES = ["literature_get_guidance"] as const;
 export const LITERATURE_MANIFEST: PluginManifest = {
   cli:{"executable":"dashbear-literature","catalog":"./dist/cli/catalog.json"},
   id: "literature",
-  displayName: "文献台",
-  standaloneName: "文献台",
+  displayName: "文献",
+  standaloneName: "文献",
   version: "0.1.7",
-  description: "学术文献多源检索、前后向引文与共引扩展、权威取证与全文下载核验、AI 精读落盘与领域简报工作台（独立小核名 文献台）。",
+  description: "学术文献多源检索、前后向引文与共引扩展、权威取证与全文下载核验、AI 精读落盘与领域简报工作台。",
   workspaceDir: "literature",
   defaultProtection: "direct",
   uiIcon: "book",
@@ -29,7 +29,7 @@ export const LITERATURE_MANIFEST: PluginManifest = {
     ],
   },
   standalone: {
-    label: "文献台独立小核",
+    label: "文献独立版",
     cliEntry: "./dist/standalone/cli.js",
     defaultPort: 37631,
     healthPath: "/api/state",
@@ -38,7 +38,7 @@ export const LITERATURE_MANIFEST: PluginManifest = {
   },
   overview: {
     action: "overview.summary",
-    title: "文献台",
+    title: "文献",
   },
   artifactWorkspace: {
     action: "object.workspace",
@@ -46,7 +46,7 @@ export const LITERATURE_MANIFEST: PluginManifest = {
     assetAction: "object.asset",
   },
   layer1: {
-    title: "文献台（literature）",
+    title: "文献（literature）",
     triggerScenarios: ["文献调研", "引文扩展", "论文阅读与精读", "领域分析与简报", "论文下载核验与语料整理"],
     coverage: "学术文献多源关键词检索、前后向引文与多锚点共引、权威标识取证、待下载论文与进度查询、PDF 下载与身份核验、阅读分诊与核心论文精读、领域分析简报整理、论文入库、手动导入与智能多分组。启动指导的 cli.commands 列出本会话命令，cli.help 提供配套目录与示例。",
     assetLocation: "`<课题工作区>/literature/papers/[<group>/]<key>/`（正文与精读报告）及 `<课题工作区>/literature/briefings/`（领域简报）。",

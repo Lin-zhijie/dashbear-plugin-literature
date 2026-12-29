@@ -10,6 +10,15 @@ import { isConfirmEnter, isImeComposing } from "../src/ui/ime.ts";
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const read = (relative) => fs.readFileSync(path.join(root, relative), "utf8");
 
+test("文献在嵌入和独立模式下使用同一名称", async () => {
+  const { LITERATURE_MANIFEST } = await import("../src/manifest.ts");
+  for (const manifest of [JSON.parse(read("dashbear-plugin.json")), LITERATURE_MANIFEST]) {
+    assert.equal(manifest.displayName, "文献");
+    assert.equal(manifest.standaloneName, "文献");
+    assert.equal(manifest.overview.title, "文献");
+  }
+});
+
 const enter = (overrides = {}) => ({
   key: "Enter",
   isComposing: false,
@@ -174,6 +183,17 @@ test("嵌入态不重复宿主壳层信息，窄窗按内容区宽度响应", ()
   assert.match(read("src/ui/LiteratureWorkspace.tsx"), /embedded \? \(\s*\n\s*\/\/[^\n]*\n\s*<MoreMenu/);
 });
 
+test("文献列表按滚动区内部宽度排版，窄栏保留轮次、角色和分组", () => {
+  const css = read("src/ui/literature.css");
+  const workspace = read("src/ui/LiteratureWorkspace.tsx");
+  assert.match(workspace, /className="literature-table-viewport">\s*<table/);
+  assert.match(css, /\.literature-table-viewport\s*\{\s*container: lit-table \/ inline-size/);
+  const compact = workspace.split('className="literature-paper-compact"')[1].split("</td>")[0];
+  for (const field of ["surveyRound", "category", "year", "venue", "groupNames"]) {
+    assert.ok(compact.includes(field), field);
+  }
+});
+
 test("论文、报告和独立版指导的正文排在目录前，窄屏从右侧展开", () => {
   const workspace = read("src/ui/LiteratureWorkspace.tsx");
   const standalone = read("src/ui/standalone/main.tsx");
@@ -186,11 +206,17 @@ test("论文、报告和独立版指导的正文排在目录前，窄屏从右�
     assert.ok(start >= 0, layout);
     const body = source.slice(start, source.indexOf("</aside>", start));
     assert.match(body, /literature-reader-pane.*?\.toggle\}.*?<\/section>.*?literature-list-pane.*?\.panel\}.*?\.close\}/s);
+    assert.match(body, /<SideRailHandle \/>/);
     assert.match(body, /\.select\(\)/);
   }
   assert.doesNotMatch(workspace, /在左侧浏览论文/);
   assert.match(workspace, /suspended: Boolean\(showFilters && sidebar && scan\)/);
   const css = read("src/ui/literature.css");
+  assert.match(read("src/ui/CatalogTools.tsx"), /<aside className="lit-tree".*>\s*<SideRailHandle \/>/);
+  for (const name of ["lit-tree", "literature-list-pane"]) {
+    const widths = [...css.matchAll(new RegExp("\\." + name + "\\s*\\{[^}]*?\\swidth: ([^;]+);", "g"))];
+    assert.deepEqual(widths.map(match => match[1]), ["var(--db-side-rail-width, 336px)"]);
+  }
   assert.match(css, /\.literature-list-pane\[hidden\] \{ display: none/);
   assert.match(css, /\[data-compact="true"\] > \.literature-list-pane[^}]*position: absolute;[^}]*inset: 6px 10px 6px auto/);
 });

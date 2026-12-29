@@ -212,7 +212,7 @@ export const LiteratureEmbeddedRoot: React.FC = () => {
         navigationRequest={navRequest}
         onNavigate={handleNavigate}
         refreshToken={refreshToken}
-        title={init.title || "文献台"}
+        title={init.title || "文献"}
       />
     </div>
   );
