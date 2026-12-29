@@ -1,3 +1,4 @@
+import { useReaderList } from "../ReaderList.js";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { PluginGuidanceSnapshot, PluginHostBridge, PluginRuntimeDependencyStatus, WorkspaceScope } from "../../types/plugin-contract.js";
 import { LiteratureWorkspace, type LiteratureNavLocation, type LiteratureNavRequest } from "../LiteratureWorkspace.js";
@@ -63,6 +64,7 @@ export const LiteratureStandaloneApp: React.FC = () => {
   const [wsPopoverOpen, setWsPopoverOpen] = useState(false);
   const [newWsPath, setNewWsPath] = useState("");
   const [guidance, setGuidance] = useState<PluginGuidanceSnapshot | null>(null);
+  const guidanceList = useReaderList(tab, "指导目录");
   const [selectedGuidanceId, setSelectedGuidanceId] = useState<string>("__philosophy__");
   const [guidanceEditing, setGuidanceEditing] = useState(false);
   const [guidanceCreating, setGuidanceCreating] = useState(false);
@@ -500,51 +502,7 @@ export const LiteratureStandaloneApp: React.FC = () => {
         )}
 
         {tab === "guidance" && (
-          <div className="literature-guidance-layout">
-            <aside className="literature-list-pane">
-              <div className="literature-list-head">
-                <span style={{ fontSize: 12, fontWeight: 600 }}>文献台指导与 Playbook</span>
-                <button type="button" className="db-btn sm" onClick={startCreateGuidance}>+ 新建</button>
-              </div>
-              <div className="literature-list-scroll">
-                <button
-                  type="button"
-                  className={`literature-list-item ${!guidanceCreating && selectedGuidanceId === "__philosophy__" ? "active" : ""}`}
-                  onClick={() => navigateGuidance("__philosophy__")}
-                >
-                  <div className="literature-list-item-title">文献台使用哲学与工具总览</div>
-                  <div className="literature-list-item-meta">
-                    <span>bootstrap 入口</span>
-                    {guidance?.philosophyOverridden && <span className="db-pill amber">已定制</span>}
-                  </div>
-                </button>
-                {(guidance?.categories ?? []).map(cat => {
-                  const catEntries = (guidance?.entries ?? []).filter(e => e.categoryId === cat.id);
-                  return (
-                    <div key={cat.id} className="literature-guidance-group">
-                      <div className="literature-guidance-group-title">{cat.title}</div>
-                      {catEntries.map(entry => (
-                        <button
-                          key={entry.id}
-                          type="button"
-                          className={`literature-list-item ${!guidanceCreating && selectedGuidanceId === entry.id ? "active" : ""}`}
-                          style={entry.status === "disabled" ? { opacity: 0.55 } : undefined}
-                          onClick={() => navigateGuidance(entry.id)}
-                        >
-                          <div className="literature-list-item-title">{entry.title}</div>
-                          <div className="literature-list-item-meta">
-                            <span>{entry.id}</span>
-                            {entry.builtin === false && <span className="db-pill green">自定义</span>}
-                            {entry.overridden && <span className="db-pill amber">已定制</span>}
-                            {entry.status === "disabled" && <span className="db-pill">已停用</span>}
-                          </div>
-                        </button>
-                      ))}
-                    </div>
-                  );
-                })}
-              </div>
-            </aside>
+          <div className="literature-guidance-layout" {...guidanceList.layout}>
             <section className="literature-reader-pane">
               <div className="literature-guidance-toolbar">
                 <div style={{ minWidth: 0 }}>
@@ -557,6 +515,7 @@ export const LiteratureStandaloneApp: React.FC = () => {
                   </div>
                 </div>
                 <div style={{ display: "flex", gap: 6, flex: "none" }}>
+                  {guidanceList.toggle}
                   {!guidanceEditing ? (
                     <>
                       <button type="button" className="db-btn sm primary" onClick={startEditGuidance}>编辑</button>
@@ -656,6 +615,51 @@ export const LiteratureStandaloneApp: React.FC = () => {
                 </div>
               )}
             </section>
+            <aside className="literature-list-pane" {...guidanceList.panel}>
+              <div className="literature-list-head">
+                <span style={{ fontSize: 12, fontWeight: 600 }}>文献台指导与 Playbook</span>
+                <button type="button" className="db-btn sm" onClick={() => { startCreateGuidance(); guidanceList.select(); }}>+ 新建</button>
+                {guidanceList.close}
+              </div>
+              <div className="literature-list-scroll">
+                <button
+                  type="button"
+                  className={`literature-list-item ${!guidanceCreating && selectedGuidanceId === "__philosophy__" ? "active" : ""}`}
+                  onClick={() => { navigateGuidance("__philosophy__"); guidanceList.select(); }}
+                >
+                  <div className="literature-list-item-title">文献台使用哲学与工具总览</div>
+                  <div className="literature-list-item-meta">
+                    <span>bootstrap 入口</span>
+                    {guidance?.philosophyOverridden && <span className="db-pill amber">已定制</span>}
+                  </div>
+                </button>
+                {(guidance?.categories ?? []).map(cat => {
+                  const catEntries = (guidance?.entries ?? []).filter(e => e.categoryId === cat.id);
+                  return (
+                    <div key={cat.id} className="literature-guidance-group">
+                      <div className="literature-guidance-group-title">{cat.title}</div>
+                      {catEntries.map(entry => (
+                        <button
+                          key={entry.id}
+                          type="button"
+                          className={`literature-list-item ${!guidanceCreating && selectedGuidanceId === entry.id ? "active" : ""}`}
+                          style={entry.status === "disabled" ? { opacity: 0.55 } : undefined}
+                          onClick={() => { navigateGuidance(entry.id); guidanceList.select(); }}
+                        >
+                          <div className="literature-list-item-title">{entry.title}</div>
+                          <div className="literature-list-item-meta">
+                            <span>{entry.id}</span>
+                            {entry.builtin === false && <span className="db-pill green">自定义</span>}
+                            {entry.overridden && <span className="db-pill amber">已定制</span>}
+                            {entry.status === "disabled" && <span className="db-pill">已停用</span>}
+                          </div>
+                        </button>
+                      ))}
+                    </div>
+                  );
+                })}
+              </div>
+            </aside>
           </div>
         )}
 

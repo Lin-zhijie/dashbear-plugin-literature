@@ -205,16 +205,6 @@
   color: var(--muted);
 }
 
-.literature-guidance-layout {
-  flex: 1;
-  min-height: 0;
-  display: grid;
-  grid-template-columns: 270px minmax(0, 1fr);
-  gap: 12px;
-  padding: 14px 18px 18px;
-  overflow: hidden;
-}
-
 .literature-guidance-group {
   margin-top: 8px;
 }
@@ -227,8 +217,10 @@
   letter-spacing: 0.02em;
 }
 
+.literature-guidance-toolbar > div:last-child { flex-wrap: wrap; max-width: 100%; }
 .literature-guidance-toolbar {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 12px;

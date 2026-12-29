@@ -372,20 +372,30 @@
 }
 
 /* Browse Split View */
-.literature-browse-wrap {
+.literature-browse-wrap,
+.literature-briefings-wrap,
+.literature-guidance-layout {
+  position: relative;
+  display: flex;
   flex: 1;
   min-height: 0;
-  display: grid;
-  grid-template-columns: 300px minmax(0, 1fr);
+  min-width: 0;
   gap: 12px;
   padding: 12px 18px 16px;
   overflow: hidden;
 }
-.literature-browse-wrap.collapsed {
-  grid-template-columns: minmax(0, 1fr);
+.literature-list-pane[hidden] { display: none; }
+[data-compact="true"] > .literature-list-pane {
+  position: absolute;
+  inset: 6px 10px 6px auto;
+  max-width: calc(100% - 20px);
+  z-index: 10;
+  box-shadow: -6px 0 18px color-mix(in srgb, var(--fg) 10%, transparent);
 }
 
 .literature-list-pane {
+  width: clamp(270px, 26%, 300px);
+  flex: none;
   display: flex;
   flex-direction: column;
   min-height: 0;
@@ -405,6 +415,9 @@
   background: var(--card-2);
 }
 
+.literature-list-head > .db-seg { flex-wrap: wrap; min-width: 0; }
+.literature-list-head > .db-icon-btn { flex: none; }
+.literature-list-head .db-seg-btn { padding-inline: 8px; }
 .literature-list-scroll {
   flex: 1;
   min-height: 0;
@@ -463,6 +476,8 @@
 
 /* Reading Workspace */
 .literature-reader-pane {
+  flex: 1;
+  min-width: 0;
   display: flex;
   flex-direction: column;
   min-height: 0;
@@ -479,8 +494,11 @@
   flex: none;
 }
 
+.literature-reader-title-row > div:first-child { min-width: 0; overflow-wrap: anywhere; }
+.literature-reader-title-row > div:last-child { flex-wrap: wrap; max-width: 100%; }
 .literature-reader-title-row {
   display: flex;
+  flex-wrap: wrap;
   align-items: flex-start;
   justify-content: space-between;
   gap: 12px;
@@ -577,17 +595,6 @@
   font-size: 14px;
 }
 
-/* Briefings View */
-.literature-briefings-wrap {
-  flex: 1;
-  min-height: 0;
-  display: grid;
-  grid-template-columns: 280px minmax(0, 1fr);
-  gap: 12px;
-  padding: 12px 18px 16px;
-  overflow: hidden;
-}
-
 /* Shared group navigation and catalog selection */
 .lit-library-layout {
   display: flex;
@@ -650,7 +657,6 @@ button.lit-disclose { height: 30px; }
   .literature-toolbar-actions,
   .literature-reader-tabs,
   .literature-reader-tabs > div { flex-wrap: wrap; }
-  .literature-briefings-wrap { grid-template-columns: 180px minmax(0, 1fr); }
   .literature-reader-head { max-height: 28vh; overflow: auto; }
 }
 @container lit-root (max-width: 760px) {
@@ -660,15 +666,10 @@ button.lit-disclose { height: 30px; }
   .literature-search { order: 3; flex: 1 1 100%; max-width: none; margin-left: 0; }
   .literature-filter-bar { padding: 6px 10px; }
   .literature-summary-stat { margin-left: 0; white-space: normal; }
-  :is(.literature-briefings-wrap, .literature-browse-wrap:not(.collapsed)) {
-    grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: minmax(0, 1fr) minmax(0, 4fr);
-    padding: 6px 10px;
-  }
+  .literature-briefings-wrap, .literature-browse-wrap { padding: 6px 10px; }
 }
 @container lit-lib (max-width: 850px) {
   .lit-tree { width: 178px; }
-  .literature-browse-wrap:not(.collapsed) { grid-template-columns: 200px minmax(0, 1fr); }
 }
 @container lit-lib (max-width: 650px) {
   .lit-tree {
@@ -677,9 +678,6 @@ button.lit-disclose { height: 30px; }
     z-index: 3;
     box-shadow: -6px 0 18px color-mix(in srgb, var(--fg) 10%, transparent);
   }
-}
-@container lit-lib (max-width: 620px) {
-  .literature-browse-wrap:not(.collapsed) { grid-template-columns: 168px minmax(0, 1fr); }
 }
 /* 列表放不下时隐藏轮次与场馆列，年份、场馆、角色并入标题下方的一行。 */
 @container lit-cat (max-width: 720px) {

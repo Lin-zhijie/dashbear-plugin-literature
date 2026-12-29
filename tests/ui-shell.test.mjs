@@ -173,3 +173,40 @@ test("嵌入态不重复宿主壳层信息，窄窗按内容区宽度响应", ()
   assert.equal(/@media \(max-width/.test(css), false, "布局断点应使用容器查询");
   assert.match(read("src/ui/LiteratureWorkspace.tsx"), /embedded \? \(\s*\n\s*\/\/[^\n]*\n\s*<MoreMenu/);
 });
+
+test("论文、报告和独立版指导的正文排在目录前，窄屏从右侧展开", () => {
+  const workspace = read("src/ui/LiteratureWorkspace.tsx");
+  const standalone = read("src/ui/standalone/main.tsx");
+  for (const [source, layout] of [
+    [workspace, "literature-browse-wrap"],
+    [workspace, "literature-briefings-wrap"],
+    [standalone, "literature-guidance-layout"],
+  ]) {
+    const start = source.indexOf('className="' + layout + '"');
+    assert.ok(start >= 0, layout);
+    const body = source.slice(start, source.indexOf("</aside>", start));
+    assert.match(body, /literature-reader-pane.*?\.toggle\}.*?<\/section>.*?literature-list-pane.*?\.panel\}.*?\.close\}/s);
+    assert.match(body, /\.select\(\)/);
+  }
+  assert.doesNotMatch(workspace, /在左侧浏览论文/);
+  assert.match(workspace, /suspended: Boolean\(showFilters && sidebar && scan\)/);
+  const css = read("src/ui/literature.css");
+  assert.match(css, /\.literature-list-pane\[hidden\] \{ display: none/);
+  assert.match(css, /\[data-compact="true"\] > \.literature-list-pane[^}]*position: absolute;[^}]*inset: 6px 10px 6px auto/);
+});
+
+test("目录开关关联当前面板，测量前给正文留出完整宽度", async () => {
+  const { createElement: h } = await import("react");
+  const { renderToStaticMarkup } = await import("react-dom/server");
+  const { useReaderList } = await import("../src/ui/ReaderList.tsx");
+  function Reader() {
+    const list = useReaderList("browse", "论文列表");
+    return h("div", list.layout, list.toggle, h("aside", list.panel, list.close));
+  }
+  const html = renderToStaticMarkup(h(Reader));
+  const id = html.match(/aria-controls="([^"]+)"/)?.[1];
+  assert.ok(id && html.includes('<aside id="' + id + '"'));
+  assert.match(html, /aria-expanded="false"/);
+  assert.match(html, /<aside[^>]*hidden=""/);
+  assert.match(html, /aria-label="收起论文列表"/);
+});

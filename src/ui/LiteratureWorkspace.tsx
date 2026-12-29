@@ -1,3 +1,4 @@
+import { useReaderList } from "./ReaderList.js";
 import { useExternalPdf, useSelectedText } from "./selected-material.js";
 import { materialIssues } from "../core/attention.js";
 import { GroupSidebar, ExportControls } from "./CatalogTools.js";
@@ -5,7 +6,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import type { PluginHostBridge } from "../types/plugin-contract.js";
 import type { LiteratureBriefingEntry, LiteratureBriefingsScan } from "../core/literature-briefings.js";
 import type { LiteratureCorpusEntry, LiteratureCorpusScan } from "../domain/literature-corpus.js";
-import { clickedMarkdownHref, MarkdownEditor, MarkdownReader, PdfReader, resolveDocumentPath } from "@dashbear/document-kit";
+import { clickedMarkdownHref, DocumentModes, MarkdownEditor, MarkdownReader, PdfReader, resolveDocumentPath } from "@dashbear/document-kit";
 import { documentPath, literatureImages } from "./documents.js";
 import { isConfirmEnter, isImeComposing } from "./ime.js";
 import "./literature.css";
@@ -379,14 +380,10 @@ export const LiteratureWorkspace: React.FC<LiteratureWorkspaceProps> = ({
     return ()=>observer.disconnect();
   },[]);
   const narrow=rootWidth<900;
-  const sidebar=sidebarChoice ?? !narrow;
-  // 极窄时默认收起分门别类的论文列表，避免阅读区被挤成细条。
-  const [listTouched,setListTouched]=useState(false);
-  const listCollapsed=viewState.sidebarCollapsed || (rootWidth<620 && !listTouched);
-  const setListCollapsed=(value:boolean)=>{
-    setListTouched(true);
-    updateState({sidebarCollapsed:value});
-  };
+  const [browseGroups, setBrowseGroups] = useState(false);
+  const browsing = viewState.view === "browse";
+  const sidebar = browsing ? browseGroups : sidebarChoice ?? !narrow;
+  const showGroups = browsing ? setBrowseGroups : setSidebar;
   const [checked,setChecked]=useState<Set<string>>(new Set());
   const [preparing,setPreparing]=useState(false);
   const [matchAll,setMatchAll]=useState(false);
@@ -405,9 +402,6 @@ export const LiteratureWorkspace: React.FC<LiteratureWorkspaceProps> = ({
   const [error, setError] = useState<string | null>(null);
 
   // Active paper document content
-  const [split, setSplit] = useState(false);
-  const splitButton = <button type="button" className="db-btn sm" aria-pressed={split}
-    onClick={() => setSplit(value => !value)}>{split ? "仅编辑" : "双栏"}</button>;
   const loadImage = useMemo(() => literatureImages(bridge), [bridge, scopeId, refreshToken, briefRefresh]);
   const [docSaving, setDocSaving] = useState(false);
   const [pdfPage, setPdfPage] = useState<{ source: string; page: number } | null>(null);
@@ -559,6 +553,12 @@ export const LiteratureWorkspace: React.FC<LiteratureWorkspaceProps> = ({
   const corpusLoading = scan === null && !error;
   const corpusEmpty = scan !== null && entries.length === 0;
   const showFilters = viewState.view !== "briefings" && !corpusLoading && !corpusEmpty;
+  const readerList = useReaderList(viewState.view, browsing ? "论文列表" : "报告列表", browsing ? {
+    collapsed: viewState.sidebarCollapsed,
+    onCollapse: sidebarCollapsed => updateState({ sidebarCollapsed }),
+    suspended: Boolean(showFilters && sidebar && scan),
+    resume: () => setBrowseGroups(false),
+  } : {});
   const briefingEntries = reports && "entries" in reports ? reports.entries : null;
   const openRequest = openObjectRequest && openObjectRequest.seq > handledOpenSeq ? openObjectRequest : null;
   const openClassification = openRequest ? classifyLiteratureOpenObjectRequest(openRequest) : null;
@@ -1077,7 +1077,6 @@ export const LiteratureWorkspace: React.FC<LiteratureWorkspaceProps> = ({
     docEditMode,
     briefingEditMode,
     briefingReady,
-    split,
   ]);
   const activeSection = sectionContext.enabled
     && visibleSection
@@ -1212,7 +1211,7 @@ export const LiteratureWorkspace: React.FC<LiteratureWorkspaceProps> = ({
         )}
 
         <div className="literature-toolbar-actions">
-          {showFilters && !sidebar && <button className="db-btn" title="展开分组导航" onClick={()=>setSidebar(true)}>分组 {chosen.length||""}</button>}
+          {showFilters && !sidebar && <button className="db-btn" title="展开分组导航" onClick={()=>showGroups(true)}>分组 {chosen.length||""}</button>}
           {viewState.view === "briefings" && (
             <button type="button" className="db-btn primary" onClick={() => setNewBriefingOpen(true)}>
               新建报告
@@ -1497,94 +1496,23 @@ export const LiteratureWorkspace: React.FC<LiteratureWorkspaceProps> = ({
 
       {/* VIEW 2: BROWSE & READ */}
       {viewState.view === "browse" && (
-        <div className={`literature-browse-wrap ${listCollapsed ? "collapsed" : ""}`}>
-          {!listCollapsed && (
-            <aside className="literature-list-pane">
-              <div className="literature-list-head">
-                <div className="db-seg">
-                  {(["category", "group", "year", "round"] as LiteratureGroupBy[]).map(g => (
-                    <button
-                      key={g}
-                      type="button"
-                      className={`db-seg-btn ${viewState.groupBy === g ? "active" : ""}`}
-                      onClick={() => updateState({ groupBy: g })}
-                    >
-                      {g === "category" ? "角色" : g === "group" ? "主题" : g === "year" ? "年份" : "轮次"}
-                    </button>
-                  ))}
-                </div>
-                <button
-                  type="button"
-                  className="db-icon-btn"
-                  title="收起列表"
-                  aria-label="收起列表"
-                  onClick={() => setListCollapsed(true)}
-                >
-                  «
-                </button>
-              </div>
-
-              <div className="literature-list-scroll">
-                {groupedEntries.length === 0 ? (
-                  <div className="literature-empty">
-                    <strong>暂无论文</strong>
-                    <span>清空筛选条件或添加论文目录。</span>
-                  </div>
-                ) : groupedEntries.map(([groupLabel, list]) => (
-                  <div key={groupLabel}>
-                    <div className="literature-group-label">
-                      <span>{groupLabel}</span>
-                      <span>{list.length}</span>
-                    </div>
-                    {list.map(entry => (
-                      <button
-                        key={entry.key}
-                        type="button"
-                        className={`literature-list-item ${selectedEntry?.key === entry.key ? "active" : ""}`}
-                        onClick={() => navigateState({ selectedKey: entry.key })}
-                      >
-                        <div className="literature-list-item-title">{entry.name || entry.key}</div>
-                        <div className="literature-list-item-meta">
-                          {entry.provenance.surveyRound && <span>R{entry.provenance.surveyRound}</span>}
-                          {entry.keyInfo.year && <span>{entry.keyInfo.year}</span>}
-                          {entry.keyInfo.venue && <span>{entry.keyInfo.venue}</span>}
-                          {entry.files.pdf && <span>· PDF</span>}
-                          {entry.files.aiReport && <span>· AI</span>}
-                          {entry.files.humanReport && <span>· 笔记</span>}
-                        </div>
-                      </button>
-                    ))}
-                  </div>
-                ))}
-              </div>
-            </aside>
-          )}
-
+        <div className="literature-browse-wrap" {...readerList.layout}>
           <section className="literature-reader-pane">
             {!selectedEntry ? (
               <div className="literature-empty">
                 <strong>选择一篇论文</strong>
-                <span>在左侧浏览论文，或切回「整体列表」先扫全貌。</span>
+                <span>从右侧论文列表选择，或切回「整体列表」浏览全部论文。</span>
+                {readerList.toggle}
               </div>
             ) : (
               <>
                 <div className="literature-reader-head">
                   <div className="literature-reader-title-row">
                     <div style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0 }}>
-                      {listCollapsed && (
-                        <button
-                          type="button"
-                          className="db-icon-btn"
-                          title="展开列表"
-                          aria-label="展开列表"
-                          onClick={() => setListCollapsed(false)}
-                        >
-                          »
-                        </button>
-                      )}
                       <h2 className="literature-reader-title">{selectedEntry.name || selectedEntry.key}</h2>
                     </div>
                     <div style={{ display: "flex", gap: 6, flex: "none" }}>
+                      {readerList.toggle}
                       {externalPaperUrl(selectedEntry) && (
                         <button
                           type="button"
@@ -1690,19 +1618,19 @@ export const LiteratureWorkspace: React.FC<LiteratureWorkspaceProps> = ({
                       </button>
                     )}
                     {!selectedEntry.looseFile && (viewState.docTab === "ai" || viewState.docTab === "human") && (
-                      docEditMode ? (
-                        <>
-                          {splitButton}
-                          <button type="button" className="db-btn sm" onClick={() => setDocEditMode(false)}>取消</button>
+                      <>
+                        <DocumentModes
+                          mode={docEditMode ? "edit" : "preview"}
+                          change={m => setDocEditMode(m === "edit")}
+                          disabled={!docEditMode && (docLoading || paper.failed)}
+                          editLabel={docContent ? "编辑" : "新建笔记"}
+                        />
+                        {(docEditMode || docIsDirty) && (
                           <button type="button" className="db-btn sm primary" disabled={docSaving || !docIsDirty} onClick={() => void saveCurrentDoc()}>
                             {docSaving ? "保存中…" : "保存"}
                           </button>
-                        </>
-                      ) : (
-                        <button type="button" className="db-btn sm" disabled={docLoading || paper.failed} onClick={() => setDocEditMode(true)}>
-                          {docContent ? "编辑" : "新建笔记"}
-                        </button>
-                      )
+                        )}
+                      </>
                     )}
                   </div>
                 </div>
@@ -1742,26 +1670,26 @@ export const LiteratureWorkspace: React.FC<LiteratureWorkspaceProps> = ({
                         <strong>这篇 PDF 尚无独立目录</strong>
                         <button className="db-btn" disabled={preparing} onClick={()=>void openReport(viewState.docTab==="ai"?"ai":"human")}>整理论文并打开</button>
                       </div>
-                    ) : docEditMode ? (
-                      <div className="literature-editor-wrap">
-                        <MarkdownEditor workspaceRoot={bridge.scope.workspaceRoot} path={documentPath(activeDraftKey)} mode={split ? "split" : "edit"}
-                          text={activeDraftValue} loadImage={loadImage} previewClass="literature-doc-scroll"
-                          onClick={handleProseClick(activeDraftKey)}
-                          onChange={text => updateState(prev => ({
-                            ...prev, drafts: { ...prev.drafts, [activeDraftKey]: text },
-                          }))}
-                          onSave={() => { if (docIsDirty && !docSaving) void saveCurrentDoc(); }}
-                          placeholder={viewState.docTab === "human" ? "# 人工阅读笔记\n\n记录你的判断、质疑与实验灵感…" : "# AI 精读报告"}
-                        />
+                    ) : docLoading && !docEditMode ? (
+                      <div className="literature-doc-scroll">
+                        <p style={{ color: "var(--muted)" }}>读取中…</p>
                       </div>
                     ) : (
-                      <div className="literature-doc-scroll">
-                        {docLoading ? (
-                          <p style={{ color: "var(--muted)" }}>读取中…</p>
-                        ) : docContent.trim() ? (
-                          <MarkdownReader workspaceRoot={bridge.scope.workspaceRoot} path={documentPath(activeDraftKey)} text={docContent} loadImage={loadImage}
-                            onClick={handleProseClick(activeDraftKey)} />
-                        ) : (
+                      <MarkdownEditor
+                        workspaceRoot={bridge.scope.workspaceRoot}
+                        path={documentPath(activeDraftKey)}
+                        className={docEditMode ? "literature-editor-wrap" : undefined}
+                        mode={docEditMode ? "edit" : "preview"}
+                        text={docEditMode ? activeDraftValue : docContent}
+                        loadImage={loadImage}
+                        previewClass="literature-doc-scroll"
+                        onClick={handleProseClick(activeDraftKey)}
+                        onChange={text => updateState(prev => ({
+                          ...prev, drafts: { ...prev.drafts, [activeDraftKey]: text },
+                        }))}
+                        onSave={() => { if (docIsDirty && !docSaving) void saveCurrentDoc(); }}
+                        placeholder={viewState.docTab === "human" ? "# 人工阅读笔记\n\n记录你的判断、质疑与实验灵感…" : "# AI 精读报告"}
+                        emptyState={
                           <div className="literature-empty">
                             <strong>{viewState.docTab === "ai" ? "尚未生成 AI 精读报告" : "尚未记录人工笔记"}</strong>
                             <span>
@@ -1770,59 +1698,82 @@ export const LiteratureWorkspace: React.FC<LiteratureWorkspaceProps> = ({
                                 : "report-human.md 对 AI 严格只读，点击右上角「新建笔记」开始记录。"}
                             </span>
                           </div>
-                        )}
-                      </div>
+                        }
+                      />
                     )
                   )}
                 </div>
               </>
             )}
           </section>
+          <aside className="literature-list-pane" {...readerList.panel}>
+            <div className="literature-list-head">
+              <div className="db-seg">
+                {(["category", "group", "year", "round"] as LiteratureGroupBy[]).map(g => (
+                  <button
+                    key={g}
+                    type="button"
+                    className={`db-seg-btn ${viewState.groupBy === g ? "active" : ""}`}
+                    onClick={() => updateState({ groupBy: g })}
+                  >
+                    {g === "category" ? "角色" : g === "group" ? "主题" : g === "year" ? "年份" : "轮次"}
+                  </button>
+                ))}
+              </div>
+              {readerList.close}
+            </div>
+
+            <div className="literature-list-scroll">
+              {groupedEntries.length === 0 ? (
+                <div className="literature-empty">
+                  <strong>暂无论文</strong>
+                  <span>清空筛选条件或添加论文目录。</span>
+                </div>
+              ) : readerList.open && groupedEntries.map(([groupLabel, list]) => (
+                <div key={groupLabel}>
+                  <div className="literature-group-label">
+                    <span>{groupLabel}</span>
+                    <span>{list.length}</span>
+                  </div>
+                  {list.map(entry => (
+                    <button
+                      key={entry.key}
+                      type="button"
+                      className={`literature-list-item ${selectedEntry?.key === entry.key ? "active" : ""}`}
+                      aria-current={selectedEntry?.key === entry.key ? "true" : undefined}
+                      onClick={() => { navigateState({ selectedKey: entry.key }); readerList.select(); }}
+                    >
+                      <div className="literature-list-item-title">{entry.name || entry.key}</div>
+                      <div className="literature-list-item-meta">
+                        {entry.provenance.surveyRound && <span>R{entry.provenance.surveyRound}</span>}
+                        {entry.keyInfo.year && <span>{entry.keyInfo.year}</span>}
+                        {entry.keyInfo.venue && <span>{entry.keyInfo.venue}</span>}
+                        {entry.files.pdf && <span>· PDF</span>}
+                        {entry.files.aiReport && <span>· AI</span>}
+                        {entry.files.humanReport && <span>· 笔记</span>}
+                      </div>
+                    </button>
+                  ))}
+                </div>
+              ))}
+            </div>
+          </aside>
         </div>
       )}
 
       {showFilters && sidebar && scan && <GroupSidebar key={scopeId} scan={scan} chosen={chosen} matchAll={matchAll}
         setMatchAll={setMatchAll} choose={ids=>{setChosen(ids);updateState({groupFilter:""});}}
-        close={()=>setSidebar(false)} manage={()=>setPanel("groups")}/>}
+        close={()=>showGroups(false)} manage={()=>setPanel("groups")}/>}
       </div>}
       {/* VIEW 3: DOMAIN BRIEFINGS */}
       {viewState.view === "briefings" && (
-        <div className="literature-briefings-wrap">
-          <aside className="literature-list-pane">
-            <div className="literature-list-head">
-              <span style={{ fontSize: 12, fontWeight: 600 }}>报告</span>
-              <span style={{ fontSize: 11.5, color: "var(--muted)" }}>{reportCount ?? "…"} 份</span>
-            </div>
-            <div className="literature-list-scroll">
-              {!briefingEntries ? (
-                <div className="literature-empty">{reportError ? "报告列表加载失败" : "读取报告列表…"}</div>
-              ) : briefingEntries.length === 0 ? (
-                <div className="literature-empty">
-                  <strong>暂无报告</strong>
-                  <span>点击右上角「新建报告」，或让 AI 将报告写入 literature/briefings/*.md。</span>
-                </div>
-              ) : briefingEntries.map(item => (
-                <button
-                  key={item.slug}
-                  type="button"
-                  className={`literature-list-item ${selectedBriefing?.slug === item.slug ? "active" : ""}`}
-                  onClick={() => navigateState({ selectedBriefingSlug: item.slug })}
-                >
-                  <div className="literature-list-item-title">{item.title}</div>
-                  <div className="literature-list-item-meta">
-                    <span>{item.updatedAt.slice(0, 10)}</span>
-                    <span>· {formatBytes(item.bytes)}</span>
-                  </div>
-                </button>
-              ))}
-            </div>
-          </aside>
-
+        <div className="literature-briefings-wrap" {...readerList.layout}>
           <section className="literature-reader-pane">
             {!selectedBriefing ? (
               <div className="literature-empty">
                 <strong>报告与综述矩阵</strong>
                 <span>用于沉淀多篇论文精读后的全景脉络、路线对比与研究空白（存放在 literature/briefings/）。</span>
+                {readerList.toggle}
               </div>
             ) : (
               <>
@@ -1835,44 +1786,75 @@ export const LiteratureWorkspace: React.FC<LiteratureWorkspaceProps> = ({
                         <span>更新于 {selectedBriefing.updatedAt.replace("T", " ").slice(0, 16)}</span>
                       </div>
                     </div>
-                    <div style={{ display: "flex", gap: 6 }}>
+                    <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
+                      {readerList.toggle}
+                      <DocumentModes
+                        mode={briefingEditMode ? "edit" : "preview"}
+                        change={m => setBriefingEditMode(m === "edit")}
+                        disabled={!briefingEditMode && !briefingReady}
+                      />
                       {briefingEditMode ? (
-                        <>
-                          {splitButton}
-                          <button type="button" className="db-btn sm" onClick={() => setBriefingEditMode(false)}>取消</button>
-                          <button type="button" className="db-btn sm primary" onClick={() => void saveBriefing()}>保存</button>
-                        </>
+                        <button type="button" className="db-btn sm primary" onClick={() => void saveBriefing()}>保存</button>
                       ) : (
-                        <>
-                          <button type="button" className="db-btn sm" disabled={!briefingReady} onClick={() => setBriefingEditMode(true)}>编辑</button>
-                          <button type="button" className="db-btn sm" onClick={() => void bridge.fs.openInOs(selectedBriefing.relativePath)}>
-                            外部打开
-                          </button>
-                        </>
+                        <button type="button" className="db-btn sm" onClick={() => void bridge.fs.openInOs(selectedBriefing.relativePath)}>
+                          外部打开
+                        </button>
                       )}
                     </div>
                   </div>
                 </div>
                 {briefing.failed ? <div className="literature-empty">简报读取失败，请刷新后重试。</div> :
-                !briefingReady ? null : briefingEditMode ? (
-                  <div className="literature-editor-wrap">
-                    <MarkdownEditor workspaceRoot={bridge.scope.workspaceRoot} path={documentPath(selectedBriefing.relativePath)} mode={split ? "split" : "edit"}
-                      loadImage={loadImage} previewClass="literature-doc-scroll" onClick={handleProseClick(selectedBriefing.relativePath)}
-                      text={viewState.drafts[selectedBriefing.relativePath] ?? briefingContent}
-                      onChange={text => updateState(prev => ({
-                        ...prev, drafts: { ...prev.drafts, [selectedBriefing.relativePath]: text },
-                      }))}
-                      onSave={() => void saveBriefing()} />
-                  </div>
-                ) : (
-                  <div key={selectedBriefing.relativePath} className="literature-doc-scroll">
-                    <MarkdownReader workspaceRoot={bridge.scope.workspaceRoot} path={documentPath(selectedBriefing.relativePath)} text={briefingContent}
-                      loadImage={loadImage} onClick={handleProseClick(selectedBriefing.relativePath)} />
-                  </div>
+                !briefingReady ? null : (
+                  <MarkdownEditor
+                    key={selectedBriefing.relativePath}
+                    workspaceRoot={bridge.scope.workspaceRoot}
+                    path={documentPath(selectedBriefing.relativePath)}
+                    className={briefingEditMode ? "literature-editor-wrap" : undefined}
+                    mode={briefingEditMode ? "edit" : "preview"}
+                    loadImage={loadImage}
+                    previewClass="literature-doc-scroll"
+                    onClick={handleProseClick(selectedBriefing.relativePath)}
+                    text={briefingEditMode ? (viewState.drafts[selectedBriefing.relativePath] ?? briefingContent) : briefingContent}
+                    onChange={text => updateState(prev => ({
+                      ...prev, drafts: { ...prev.drafts, [selectedBriefing.relativePath]: text },
+                    }))}
+                    onSave={() => void saveBriefing()}
+                  />
                 )}
               </>
             )}
           </section>
+          <aside className="literature-list-pane" {...readerList.panel}>
+            <div className="literature-list-head">
+              <span style={{ fontSize: 12, fontWeight: 600 }}>报告</span>
+              <span style={{ fontSize: 11.5, color: "var(--muted)" }}>{reportCount ?? "…"} 份</span>
+              {readerList.close}
+            </div>
+            <div className="literature-list-scroll">
+              {!briefingEntries ? (
+                <div className="literature-empty">{reportError ? "报告列表加载失败" : "读取报告列表…"}</div>
+              ) : briefingEntries.length === 0 ? (
+                <div className="literature-empty">
+                  <strong>暂无报告</strong>
+                  <span>点击右上角「新建报告」，或让 AI 将报告写入 literature/briefings/*.md。</span>
+                </div>
+              ) : readerList.open && briefingEntries.map(item => (
+                <button
+                  key={item.slug}
+                  type="button"
+                  className={`literature-list-item ${selectedBriefing?.slug === item.slug ? "active" : ""}`}
+                  aria-current={selectedBriefing?.slug === item.slug ? "true" : undefined}
+                  onClick={() => { navigateState({ selectedBriefingSlug: item.slug }); readerList.select(); }}
+                >
+                  <div className="literature-list-item-title">{item.title}</div>
+                  <div className="literature-list-item-meta">
+                    <span>{item.updatedAt.slice(0, 10)}</span>
+                    <span>· {formatBytes(item.bytes)}</span>
+                  </div>
+                </button>
+              ))}
+            </div>
+          </aside>
         </div>
       )}
       </div>
