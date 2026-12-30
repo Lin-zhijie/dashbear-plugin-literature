@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { promises as fs } from "node:fs";
-import {libraryAction} from "./library.js";
+import {backgroundAction, libraryAction} from "./library.js";
 import {locked, within} from "../library/storage.js";
 import {syncSnapshot} from "../library/catalog.js";
 import path from "node:path";
@@ -376,6 +376,8 @@ export async function handleLiteratureBridgeAction(
     ? (payload as Record<string, unknown>)
     : {};
 
+  if (mode === "embedded" && action.startsWith("background."))
+    return backgroundAction(scope.workspaceRoot, action, payload);
   if(action.startsWith("library.")) return libraryAction(scope,action,input);
   switch (action) {
     case "corpus.scan": {

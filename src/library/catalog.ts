@@ -38,9 +38,13 @@ export async function scanLibrary(root: string, opts: ScanCorpusOptions = {}) {
   return scanLiteratureCorpus(root, opts);
 }
 export async function catalog(root: string, children = true, hash = false) {
+  return (await catalogSnapshot(root, children, hash)).result;
+}
+
+export async function catalogSnapshot(root: string, children = true, hash = false) {
   const scan = await scanLibrary(root, { computeHashes: hash });
-  const { groups } = await loadGroups(root, scan);
-  const { sets, warnings } = evaluate(groups, scan.entries, children);
+  const { groups, source } = await loadGroups(root, scan);
+  const { sets, warnings, groupIssues } = evaluate(groups, scan.entries, children);
   const map = new Map(scan.entries.map((p) => [p.key, p]));
   for (const p of scan.entries) p.groupNames = [];
   const collections = groups.map((g) => {
@@ -53,12 +57,13 @@ export async function catalog(root: string, children = true, hash = false) {
     }
     return { ...g, keys };
   });
-  return {
+  const result = {
     ...scan,
     collections,
     ungrouped: [...sets.get("ungrouped")!],
     warnings,
   };
+  return { result, source, groupIssues };
 }
 export type Catalog = Awaited<ReturnType<typeof catalog>>;
 export function selectGroups(scan: Catalog, ids: string[], all: boolean) {

@@ -34,6 +34,7 @@ const group = z.discriminatedUnion("kind", [
     kind: z.literal("manual"),
     folder: z.string().optional(),
     members: z.array(z.string()),
+    pendingMembers: z.array(z.string()).optional(),
     aliases: z.array(z.string()).default([]),
     auto: rule.optional(),
   }),
@@ -105,15 +106,23 @@ function validate(groups: Group[]) {
     }
   }
 }
-export async function loadGroups(root: string, scan: Scan) {
-  const target = await within(root, "literature", "groups.json");
-  let raw = await readOptional(target);
+export function projectGroups(raw: string | null, scan: Scan) {
   const stored = raw === null ? [] : book.parse(JSON.parse(raw)).groups;
   // Only supplemental memberships are persisted. Rebuild primary memberships on every scan.
   const folders = new Set(scan.groups.map((g) => g.name));
   const groups = stored.filter(
     (g) => g.kind !== "manual" || !g.folder || folders.has(g.folder),
   );
+  // Restore the association only in its original group, never by title or loose filename.
+  const available = new Set(scan.entries.filter(p => p.files.record && !p.looseFile).map(p => p.key));
+  for (const issue of scan.issues)
+    if (issue.kind === "duplicate_key" || issue.kind === "record_unreadable") available.delete(issue.key);
+  for (const g of groups) {
+    if (g.kind !== "manual" || !g.pendingMembers?.length) continue;
+    g.members = [...new Set([...g.members, ...g.pendingMembers.filter(k => available.has(k))])];
+    g.pendingMembers = g.pendingMembers.filter(k => !available.has(k));
+    if (!g.pendingMembers.length) delete g.pendingMembers;
+  }
   const byPath = new Map<string, Group>();
   const ids = new Set(groups.map((g) => g.id));
   const members = new Map<string, string[]>();
@@ -152,8 +161,16 @@ export async function loadGroups(root: string, scan: Scan) {
     if (g.parentId && !groups.some((p) => p.id === g.parentId))
       delete g.parentId;
   validate(groups);
+  return groups;
+}
+
+export async function loadGroups(root: string, scan: Scan) {
+  const target = await within(root, "literature", "groups.json");
+  let raw = await readOptional(target);
+  const groups = projectGroups(raw, scan);
   return {
     groups,
+    source: raw,
     async save() {
       validate(groups);
       const primary = new Map(scan.entries.map((p) => [p.key, p.group]));
@@ -231,6 +248,10 @@ export function editGroups(groups: Group[], entries: Paper[], input: unknown) {
         else members.delete(k);
       }
       g.members = [...members];
+      if (cmd.action === "remove" && g.pendingMembers) {
+        g.pendingMembers = g.pendingMembers.filter(k => !cmd.keys.includes(k));
+        if (!g.pendingMembers.length) delete g.pendingMembers;
+      }
     }
   }
   validate(groups);
@@ -269,12 +290,19 @@ export function evaluate(groups: Group[], entries: Paper[], children = true) {
     sets = new Map<string, Set<string>>();
   const loose = new Set(valid),
     warnings: string[] = [];
+  const groupIssues: Array<
+    { kind: "missing_group_member"; groupId: string; key: string } |
+    { kind: "missing_group_reference"; groupId: string }
+  > = [];
   for (const g of groups)
     if (g.kind === "manual") {
       const keys = new Set<string>();
       sets.set(g.id, keys);
       for (const k of g.members) {
-        if (!valid.has(k)) warnings.push(g.name + " 缺少 " + k);
+        if (!valid.has(k)) {
+          warnings.push(g.name + " 缺少 " + k);
+          groupIssues.push({ kind: "missing_group_member", groupId: g.id, key: k });
+        }
         else {
           keys.add(k);
           loose.delete(k);
@@ -294,8 +322,10 @@ export function evaluate(groups: Group[], entries: Paper[], children = true) {
   const smart = new Map<string, Set<string>>();
   for (const g of groups) {
     const rules = g.kind === "smart" ? g.all : g.auto;
-    if (rules?.some((c) => c.inGroup && !sets.has(c.inGroup)))
+    if (rules?.some((c) => c.inGroup && !sets.has(c.inGroup))) {
       warnings.push(g.name + " 引用的普通组不存在");
+      groupIssues.push({ kind: "missing_group_reference", groupId: g.id });
+    }
     if (g.kind === "smart")
       smart.set(
         g.id,
@@ -306,7 +336,7 @@ export function evaluate(groups: Group[], entries: Paper[], children = true) {
   }
   for (const [id, keys] of smart) sets.set(id, keys);
   sets.set("ungrouped", loose);
-  return { sets, warnings };
+  return { sets, warnings, groupIssues };
 }
 
 export function assign(

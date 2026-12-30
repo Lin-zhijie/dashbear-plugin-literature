@@ -12,7 +12,7 @@ import { documentPath, literatureImages } from "./documents.js";
 import { isConfirmEnter, isImeComposing } from "./ime.js";
 import "./literature.css";
 import { LibraryPanel } from "./LibraryPanel.js";
-import type { Catalog } from "../library/catalog.js";
+import type { BrowserCatalog as Catalog } from "../library/background.js";
 import { downloadProgress, isPendingDownload } from "../library/downloads.js";
 import {
   classifyLiteratureOpenObjectRequest,
@@ -551,6 +551,8 @@ export const LiteratureWorkspace: React.FC<LiteratureWorkspaceProps> = ({
     return ()=>{generation.current++;};
   },[scopeId,loadAll]);
   const entries = scan?.entries ?? [];
+  const issues = (scan?.backgroundManaged ? scan.localIssues : undefined) ?? scan?.issues ?? [];
+  const warnings = (scan?.backgroundManaged ? scan.localWarnings : undefined) ?? scan?.warnings ?? [];
   const embedded = bridge.mode === "embedded";
   // 空语料与加载中不裸露筛选、分类、导出与分组：先给行动入口，有内容再给工具。
   const corpusLoading = scan === null && !error;
@@ -1329,11 +1331,11 @@ export const LiteratureWorkspace: React.FC<LiteratureWorkspaceProps> = ({
         </div>
       )}
 
-      {scan && scan.issues.length > 0 && viewState.view !== "briefings" && (
+      {issues.length > 0 && viewState.view !== "briefings" && (
         <div className="literature-issues-strip">
           <span className="db-dot warn" />
           <span>
-            扫描发现 {scan.issues.length} 项磁盘事实异常：{scan.issues.slice(0, 3).map(item => `${item.key}(${item.kind})`).join("、")}
+            扫描发现 {issues.length} 项磁盘事实异常：{issues.slice(0, 3).map(item => `${item.key}(${item.kind})`).join("、")}
           </span>
         </div>
       )}
@@ -1342,7 +1344,7 @@ export const LiteratureWorkspace: React.FC<LiteratureWorkspaceProps> = ({
       {/* VIEW 1: CATALOG */}
       {viewState.view === "catalog" && (
         <div className="literature-catalog-wrap">
-          {scan?.warnings?.map(w=><div className="literature-issues-strip" key={w}>{w}</div>)}
+          {warnings.map(w=><div className="literature-issues-strip" key={w}>{w}</div>)}
           {corpusLoading ? (
             <div className="literature-empty">
               <span>正在读取文献库…</span>

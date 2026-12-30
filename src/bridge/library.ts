@@ -20,6 +20,7 @@ import { ingest } from "../library/ingest.js";
 import { resolveReference, sources, type Source } from "../library/import.js";
 import { watch, type FSWatcher } from "node:fs";
 import { digest, within } from "../library/storage.js";
+import { backgroundCatalog, inspectBackground, repairBackground } from "../library/background.js";
 
 const sessions = new Map<
   string,
@@ -37,12 +38,12 @@ async function dispose(id: string) {
   sessions.delete(id);
   await fs.rm(state.dir, { force: true, recursive: true });
 }
-const scans = new Map<string, ReturnType<typeof catalog>>();
+const scans = new Map<string, ReturnType<typeof backgroundCatalog>>();
 // Short-lived snapshots only for browsing. Writes always read a fresh catalog.
 const cache = new Map<
   string,
   {
-    pending: ReturnType<typeof catalog>;
+    pending: ReturnType<typeof backgroundCatalog>;
     watcher: FSWatcher;
     timer: NodeJS.Timeout;
   }
@@ -56,7 +57,7 @@ function invalidate(root: string) {
   }
   scans.delete(root);
 }
-function observe(root: string, pending: ReturnType<typeof catalog>) {
+function observe(root: string, pending: ReturnType<typeof backgroundCatalog>) {
   try {
     const changed = () => {
       if (cache.get(root)?.pending === pending) invalidate(root);
@@ -75,6 +76,17 @@ function observe(root: string, pending: ReturnType<typeof catalog>) {
     });
   } catch {} // Empty library or unsupported filesystem.
 }
+export async function backgroundAction(root: string, action: string, payload: unknown) {
+  if (action === "background.inspect") return inspectBackground(root);
+  if (action !== "background.repair") throw new Error("未知后台操作");
+  invalidate(root);
+  try {
+    return await repairBackground(root, payload);
+  } finally {
+    invalidate(root);
+  }
+}
+
 export async function libraryAction(
   scope: WorkspaceScope,
   action: string,
@@ -88,7 +100,7 @@ export async function libraryAction(
     if (current) return current;
     if (!input.refresh && cache.has(root)) return cache.get(root)!.pending;
     invalidate(root);
-    const pending = catalog(root);
+    const pending = backgroundCatalog(root);
     // Attach only once the cold scan has finished so its reads cannot evict the snapshot.
     scans.set(root, pending);
     try {
