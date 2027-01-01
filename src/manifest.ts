@@ -11,7 +11,7 @@ export const LITERATURE_MANIFEST: PluginManifest = {
   id: "literature",
   displayName: "文献",
   standaloneName: "文献",
-  version: "0.1.8",
+  version: "0.1.9",
   description: "学术文献多源检索、前后向引文与共引扩展、权威取证与全文下载核验、AI 精读落盘与领域简报工作台。",
   workspaceDir: "literature",
   defaultProtection: "direct",
