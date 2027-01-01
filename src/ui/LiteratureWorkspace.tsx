@@ -397,7 +397,7 @@ export const LiteratureWorkspace: React.FC<LiteratureWorkspaceProps> = ({
   const [reports, setReports] = useState<ReportIndex | null>(null);
   const [reportError, setReportError] = useState<string | null>(null);
   const [handledOpenSeq, setHandledOpenSeq] = useState(0);
-  const [opening, setOpening] = useState<{ seq: number; requestId: string; key: string; page?: number }>();
+  const [opening, setOpening] = useState<{ seq: number; requestId: string; key: string; docTab?: LiteratureDocTab; page?: number }>();
   const [pdfJump, setPdfJump] = useState<{ seq: number; key: string; page: number }>();
   const [pdfError, setPdfError] = useState<{ seq: number; message: string }>();
   const reportsOpen = viewState.view === "briefings";
@@ -756,7 +756,7 @@ export const LiteratureWorkspace: React.FC<LiteratureWorkspaceProps> = ({
     if (!openRequest || !openClassification) return;
     if (openNeedsCatalog || openNeedsBriefingList) return;
     setHandledOpenSeq(openRequest.seq);
-    const target = resolveLiteratureOpenObject(openRequest, entries, briefingEntries);
+    const target = resolveLiteratureOpenObject(openRequest, entries, briefingEntries, scan?.issues);
     const blocked = panel || newBriefingOpen || preparing || docSaving;
     const { requestId, seq, page } = openRequest;
     if (!target || blocked) {
@@ -773,9 +773,13 @@ export const LiteratureWorkspace: React.FC<LiteratureWorkspaceProps> = ({
       setPdfPage(null);
       setPdfJump({ seq, key: target.paperKey, page });
     }
-    if (requestId) setOpening({ seq, requestId, key: targetContextKey(target), ...(page ? { page } : {}) });
+    if (requestId) setOpening({
+      seq, requestId, key: targetContextKey(target),
+      ...(target.kind === "paper" ? { docTab: target.docTab } : {}),
+      ...(page ? { page } : {}),
+    });
     applyOpenObject(target);
-  }, [openRequest, openClassification, openNeedsCatalog, openNeedsBriefingList, entries, briefingEntries, applyOpenObject,
+  }, [openRequest, openClassification, openNeedsCatalog, openNeedsBriefingList, entries, briefingEntries, scan?.issues, applyOpenObject,
     panel, newBriefingOpen, preparing, docSaving, onOpenResult, pdfJump]);
 
   const groupedEntries = useMemo(() => {
@@ -1136,7 +1140,7 @@ export const LiteratureWorkspace: React.FC<LiteratureWorkspaceProps> = ({
   useEffect(() => {
     if (!opening || opening.seq !== openObjectRequest?.seq || !pageContextReady) return;
     const { requestId, page, key, seq } = opening;
-    const error = pageContext?.key !== key || (page && viewState.docTab !== "pdf")
+    const error = pageContext?.key !== key || (opening.docTab && viewState.docTab !== opening.docTab)
       ? "文献定位已取消"
       : page && pdfError?.seq === seq ? pdfError.message : undefined;
     if (!error && page && activePdfPage !== page) return;

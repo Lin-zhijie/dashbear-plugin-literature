@@ -50,6 +50,7 @@ test("includes literature_workflow Playbooks alongside all 7 legacy academic_sea
 
   for (const mode of ["embedded", "standalone"]) {
     const guide = await queryLiteratureGuidance({ category: "bootstrap" }, mode, { overridePath });
+    assert.match(guide.instructions.join("\n"), /link\.href.*paper.*material.*report-ai\.md.*report-human\.md.*briefing/);
     assert.ok(["missing","node","native"].includes(guide.cli.kind));
     if (guide.cli.kind !== "missing") {
       assert.ok(path.isAbsolute(guide.cli.path));

@@ -70,6 +70,12 @@ async function findBriefingFiles(workspaceRoot: string) {
   return { briefingsRoot, exists: true, files };
 }
 
+// Resolving a link only needs file identities, never the contents of every briefing.
+export async function listBriefingLocations(workspaceRoot: string) {
+  const { files } = await findBriefingFiles(workspaceRoot);
+  return files.map(({ slug, fullPath }) => ({ slug, relativePath: toPosix(path.relative(workspaceRoot, fullPath)) }));
+}
+
 export async function countLiteratureBriefings(workspaceRoot: string): Promise<number> {
   return (await findBriefingFiles(workspaceRoot)).files.length;
 }

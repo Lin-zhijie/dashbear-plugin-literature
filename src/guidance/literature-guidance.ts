@@ -236,7 +236,7 @@ export const LITERATURE_GUIDANCE_INSTRUCTIONS: readonly string[] = [
   "严禁绕过付费墙或验证码，严禁覆盖已有 paper.pdf；report-human.md 对 AI 严格只读。",
   "本机默认 useSystemProxy=false 直连校园网/机构 IP 属于合法机构订阅访问：凡 core 或重点候选论文（含 IEEE、Springer、中文核心等），必须先实际调用 dashbear-literature add 在线尝试拉取并留下下载回执，严禁未经实测凭「非 OA / 付费墙」先验跳过或用 --metadata-only 交差；已有缺正文书目亦可直接重跑 dashbear-literature add --root W --doi <DOI> 在线补下。",
   "不得凭文件存在或摘要隐式判定阅读深度：必须通过 library triage 显式记录分诊，且严禁用摘要冒充全文精读。",
-  "交付或引用论文、精读与简报时，在嵌入模式优先通过主干 research_get_topic(topicId, link={type:\"plugin\", pluginId:\"literature\", kind:\"paper\"|\"briefing\"|\"material\", key, path?, page?}) 生成可点击产物链接，便于研究者在侧栏预览或一键打开文献。",
+  "在嵌入模式用 research_get_topic(topicId, link={type:\"plugin\", pluginId:\"literature\", kind, key, path?, page?}) 生成链接，原样引用 link.href。论文原文用 paper 和论文键，仅本地 PDF 可带页码。AI 精读和人工笔记用 material 和论文键，附实际 report-ai.md 或 report-human.md 的课题相对路径。领域简报用 briefing 和简报 slug。核对键与路径指向同一份材料。",
 ];
 
 export interface LiteratureGuidanceQuery {

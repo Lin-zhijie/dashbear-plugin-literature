@@ -461,7 +461,7 @@ test("open-object supports unambiguous keys and classifies requests for readines
   assert.equal(resolveLiteratureOpenObject({ key: "missing-key" }, [paper], [briefing]), null);
   assert.deepEqual(
     resolveLiteratureOpenObject({ path: "literature/briefings/roadmap.md", key: paper.key }, [paper], [briefing]),
-    { kind: "briefing", slug: "roadmap" },
+    null,
   );
   assert.equal(
     resolveLiteratureOpenObject({ path: "literature/papers/group/missing/paper.pdf", key: paper.key }, [paper], [briefing]),

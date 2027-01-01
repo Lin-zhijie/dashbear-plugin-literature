@@ -90,7 +90,7 @@ Windows 也可以依次双击 [install.cmd](install.cmd) 和 [start.cmd](start.c
 
 ## 用管理界面整理文献
 
-点「复制材料链接」可把当前论文、精读、人工笔记或简报发到本课题的聊天。阅读本地 PDF 时，链接还会带上页码。例如 `dashbear://plugin/literature/paper/literature%3Apaper%3Aexample?page=3` 指向论文键 `example` 的第三页，`dashbear://plugin/literature/briefing/roadmap` 指向 `roadmap.md`。链接中的键和文件路径须指向同一份材料。
+点「复制材料链接」可把当前论文、精读、人工笔记或简报发到本课题的聊天。阅读本地 PDF 时，链接还会带上页码。例如 `dashbear://plugin/literature/paper/example?page=3` 指向论文键 `example` 的第三页，`dashbear://plugin/literature/briefing/roadmap` 指向简报 `roadmap`。精读和人工笔记使用 `material`，附论文键和实际报告路径。仅有论文键的材料链接优先打开 AI 精读，其次是人工笔记，再按论文默认顺序打开。预览和完整工作台沿用同一份材料。旧版带前缀的链接仍可打开，键和文件路径冲突时会提示检查。
 
 在 DashBear 工作台里，打开一篇论文或一份简报后可在本页提问。输入框会显示当前材料，选文按本次选择附上。切换条目时，讨论跟着材料走，未保存的笔记仍留在编辑器。对话里的课题内文献链接可以定位到对应论文、精读、人工笔记、记录或简报。定位不唯一时不会自动选择另一篇。独立运行时仍用原来的阅读和编辑界面。
 

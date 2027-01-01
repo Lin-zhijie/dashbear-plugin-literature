@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { promises as fs } from "node:fs";
 import {backgroundAction, libraryAction} from "./library.js";
 import {locked, within} from "../library/storage.js";
-import {syncSnapshot} from "../library/catalog.js";
+import {scanLibrary, syncSnapshot} from "../library/catalog.js";
 import path from "node:path";
 import {
   PluginError,
@@ -14,7 +14,13 @@ import {
 } from "../types/plugin-contract.js";
 import { PAPER_WORKSPACE_SUBDIRS, type LiteratureCorpusEntry } from "../domain/literature-corpus.js";
 import { assertInside } from "../core/filesystem.js";
-import { countLiteratureBriefings, scanLiteratureBriefings } from "../core/literature-briefings.js";
+import { countLiteratureBriefings, listBriefingLocations, scanLiteratureBriefings } from "../core/literature-briefings.js";
+import {
+  classifyLiteratureOpenObjectRequest,
+  paperPageContextPath,
+  resolveLiteratureOpenObject,
+  type LiteratureOpenObjectPayload,
+} from "../domain/literature-links.js";
 import { scanLiteratureCorpus } from "../core/literature-corpus.js";
 import { checkLiteratureRuntime } from "../core/runtime-check.js";
 import {
@@ -212,11 +218,13 @@ async function resolvePaperEntry(
   actionName: string,
 ): Promise<LiteratureCorpusEntry | null> {
   const kind = typeof input.kind === "string" ? input.kind.trim() : "";
-  if (kind && kind !== "paper") return null;
+  if (kind && kind !== "paper" && !(kind === "material" && actionName === "object.workspace")) return null;
 
   const rawKey = typeof input.key === "string" ? input.key.trim() : "";
   const key = rawKey.startsWith("literature:paper:") ? rawKey.slice("literature:paper:".length) : rawKey;
   const rawPath = typeof input.path === "string" ? input.path.trim() : "";
+  if (kind === "material" && (rawKey.startsWith("literature:briefing:") ||
+    normalizeWorkspaceRelPath(rawPath)?.startsWith("literature/briefings/"))) return null;
 
   let normalizedPath: string | null = null;
   if (rawPath) {
@@ -232,15 +240,16 @@ async function resolvePaperEntry(
     throw new PluginError("VALIDATION_ERROR", `Missing key or path for ${actionName}`);
   }
 
-  const scan = await scanLiteratureCorpus(workspaceRoot);
-  const candidates = scan.entries.filter((e) => !e.looseFile);
-  if (key) {
-    return candidates.find((e) => e.key === key) ?? null;
-  }
-  return candidates.find((e) => {
+  const scan = await scanLibrary(workspaceRoot);
+  const candidates = scan.entries.filter((e) => !e.looseFile && (!key || e.key === key));
+  if (key && candidates.length !== 1) return null;
+  const matches = candidates.filter((e) => {
+    if (!normalizedPath) return true;
     const dir = e.directory.replaceAll("\\", "/").replace(/\/+$/, "");
-    return normalizedPath === dir || normalizedPath!.startsWith(`${dir}/`);
-  }) ?? null;
+    return normalizedPath === dir || normalizedPath.startsWith(`${dir}/`);
+  });
+  const match = matches.length === 1 ? matches[0] : undefined;
+  return match && !scan.issues.some(issue => issue.kind === "duplicate_key" && issue.key === match.key) ? match : null;
 }
 
 async function readPaperAssetSnapshot(
@@ -341,7 +350,7 @@ async function readPaperAssetSnapshot(
   });
 
   return {
-    uri: `dashbear://plugin/literature/paper/${entry.key}`,
+    uri: `dashbear://plugin/literature/paper/${encodeURIComponent(entry.key)}`,
     pluginId: "literature",
     kind: "paper",
     key: entry.key,
@@ -504,43 +513,33 @@ export async function handleLiteratureBridgeAction(
     }
 
     case "object.preview": {
-      const kind = typeof input.kind === "string" ? input.kind : "";
-      const key = typeof input.key === "string" ? input.key.trim() : "";
-      const rawPath = typeof input.path === "string" ? input.path.replaceAll("\\", "/").trim() : "";
-      const page = typeof input.page === "number" && Number.isInteger(input.page) && input.page > 0 ? input.page : undefined;
-      if (rawPath) {
-        const lower = rawPath.toLowerCase();
-        if (lower.endsWith(".pdf")) {
-          return { preview: { kind: "pdf", title: key || rawPath.split("/").pop() || "论文 PDF", path: rawPath, page } };
-        }
-        if (lower.endsWith(".md") || lower.endsWith(".markdown")) {
-          return { preview: { kind: "markdown", title: key || rawPath.split("/").pop() || "文献材料", path: rawPath } };
-        }
+      const request: LiteratureOpenObjectPayload = input;
+      const { kind } = classifyLiteratureOpenObjectRequest(request);
+      if (kind === "invalid" || kind === "empty") return { preview: null };
+      const root = scope.workspaceRoot;
+      const [scan, briefings] = await Promise.all([
+        kind === "briefing" ? null : scanLibrary(root),
+        kind === "paper" ? [] : within(root, "literature", "briefings").then(() => listBriefingLocations(root)),
+      ]);
+      const entries = scan?.entries ?? [];
+      const target = resolveLiteratureOpenObject(request, entries, briefings, scan?.issues);
+      if (!target) return { preview: null };
+      if (target.kind === "briefing") {
+        const { relativePath } = briefings.find(item => item.slug === target.slug)!;
+        await within(root, ...relativePath.split("/"));
+        return { preview: { kind: "markdown", title: target.slug, subtitle: "领域简报", path: relativePath } };
       }
-      if (kind === "briefing" && key) {
-        const rel = key.endsWith(".md") ? `literature/briefings/${key}` : `literature/briefings/${key}.md`;
-        return { preview: { kind: "markdown", title: key, subtitle: "领域简报", path: rel } };
+      const entry = entries.find(item => item.key === target.paperKey)!;
+      const path = paperPageContextPath(entry, target.docTab);
+      if (!path || target.docTab === "record" || (target.docTab === "pdf" && !entry.files.pdf)) {
+        return { preview: null };
       }
-      if (key) {
-        const scan = await scanLiteratureCorpus(scope.workspaceRoot);
-        const entry = scan.entries.find((e) => e.key === key);
-        if (entry) {
-          const title = entry.name || entry.key;
-          const subtitle = [entry.keyInfo.venue, entry.keyInfo.year].filter(Boolean).join(" · ") || undefined;
-          const base = entry.directory.replaceAll("\\", "/").replace(/\/+$/, "");
-          if (kind === "material" && entry.files.aiReport) {
-            return { preview: { kind: "markdown", title, subtitle, path: `${base}/report-ai.md` } };
-          }
-          if (entry.files.pdf || entry.pdfFile || entry.looseFile) {
-            const pdfName = entry.looseFile || entry.pdfFile || "paper.pdf";
-            return { preview: { kind: "pdf", title, subtitle, path: `${base}/${pdfName}`, page } };
-          }
-          if (entry.files.aiReport) {
-            return { preview: { kind: "markdown", title, subtitle, path: `${base}/report-ai.md` } };
-          }
-        }
-      }
-      return { preview: null };
+      await within(root, ...path.split("/"));
+      const title = entry.name || entry.key;
+      const subtitle = [entry.keyInfo.venue, entry.keyInfo.year].filter(Boolean).join(" · ") || undefined;
+      return { preview: target.docTab === "pdf"
+        ? { kind: "pdf", title, subtitle, path, page: request.page }
+        : { kind: "markdown", title, subtitle, path } };
     }
 
     case "runtime.check": {

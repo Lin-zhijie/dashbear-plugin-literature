@@ -9,6 +9,10 @@ import { LITERATURE_MANIFEST } from "../src/manifest.ts";
 import { scanLiteratureCorpus } from "../src/core/literature-corpus.ts";
 import { triage } from "../src/library/catalog.ts";
 import { handleLiteratureBridgeAction } from "../src/bridge/actions.ts";
+import {
+  buildPaperPageContext, buildBriefingPageContext, literatureObjectLink, resolveLiteratureOpenObject,
+} from "../src/ui/page-context.ts";
+import { scanLiteratureBriefings } from "../src/core/literature-briefings.ts";
 
 const temp = await fs.mkdtemp(path.join(os.tmpdir(), "dashlit-ws-"));
 after(async () => {
@@ -26,6 +30,70 @@ async function write(file, text) {
 }
 
 const PDF_BYTES = "%PDF-1.7\n% minimal\n%%EOF\n";
+
+test("copied links, existing links and previews resolve the same material in both modes", async () => {
+  const root = await fixture();
+  const scope = { scopeId: "test", workspaceRoot: root, displayName: "test" };
+  const dir = "literature/papers/group/example";
+  const briefing = "literature/briefings/roadmap/index.md";
+  const pdf = dir + "/paper.pdf", ai = dir + "/report-ai.md", human = dir + "/report-human.md";
+  for (const file of [pdf, ai, human, briefing, "literature/papers/other/paper.pdf"]) {
+    await write(path.join(root, file), file.endsWith(".pdf") ? PDF_BYTES : "# Example");
+  }
+  const { entries } = await scanLiteratureCorpus(root);
+  const { entries: briefs } = await scanLiteratureBriefings(root);
+  const paper = entries.find(item => item.key === "example");
+  const copy = context => {
+    const url = new URL(literatureObjectLink(context, 7));
+    const [, , kind, encoded] = url.pathname.split("/");
+    return { kind, key: decodeURIComponent(encoded), path: url.searchParams.get("path"),
+      ...(url.searchParams.has("page") ? { page: Number(url.searchParams.get("page")) } : {}) };
+  };
+  const preview = async (request, mode) =>
+    (await handleLiteratureBridgeAction(scope, "object.preview", request, mode)).preview;
+  for (const [docTab, file, kind] of [["pdf", pdf, "paper"], ["ai", ai, "material"], ["human", human, "material"]]) {
+    const request = copy(buildPaperPageContext(paper, {}, { docTab }));
+    assert.deepEqual(request, { kind, key: "example", path: file, ...(docTab === "pdf" ? { page: 7 } : {}) });
+    assert.equal(resolveLiteratureOpenObject(request, entries, briefs).docTab, docTab);
+    for (const mode of ["embedded", "standalone"]) {
+      const result = await preview(request, mode);
+      assert.equal(result.path, file);
+      assert.equal(result.page, request.page);
+    }
+  }
+  const briefLink = copy(buildBriefingPageContext(briefs[0]));
+  assert.deepEqual(briefLink, { kind: "briefing", key: "roadmap", path: briefing });
+  for (const request of [briefLink, { kind: "briefing", key: "roadmap.md" },
+    { kind: "briefing", key: "literature:briefing:roadmap" }]) {
+    assert.equal(resolveLiteratureOpenObject(request, entries, briefs).slug, "roadmap");
+    assert.equal((await preview(request)).path, briefing);
+  }
+  for (const [request, tab, file] of [
+    [{ kind: "material", key: "example" }, "ai", ai],
+    [{ kind: "paper", key: "literature:paper:example", path: human }, "human", human],
+    [{ kind: "paper", key: "literature:paper:example", page: 4 }, "pdf", pdf],
+  ]) {
+    assert.equal(resolveLiteratureOpenObject(request, entries, briefs).docTab, tab);
+    assert.equal((await preview(request)).path, file);
+  }
+  for (const request of [
+    { kind: "paper", key: "other", path: pdf }, { kind: "material", key: "other", path: ai },
+    { kind: "briefing", key: "roadmap", path: human }, { kind: "paper", key: "example", path: briefing },
+    { kind: "material", key: "example", path: ai, page: 2 }, { kind: "paper", key: "example", path: "reports/a.md" },
+    { kind: "paper", key: "example", path: dir + "/missing.pdf" },
+  ]) {
+    assert.equal(resolveLiteratureOpenObject(request, entries, briefs), null);
+    assert.equal(await preview(request), null);
+  }
+  for (const action of ["object.workspace", "object.asset"]) {
+    assert.equal(await handleLiteratureBridgeAction(scope, action, { kind: "paper", key: "other", path: pdf }), null);
+  }
+  await write(path.join(root, "literature/papers/duplicate/example/paper.pdf"), PDF_BYTES);
+  const scan = await scanLiteratureCorpus(root);
+  const duplicate = { kind: "paper", key: "example" };
+  assert.equal(resolveLiteratureOpenObject(duplicate, scan.entries, briefs, scan.issues), null);
+  assert.equal(await preview(duplicate), null);
+});
 
 test("manifest declares artifactWorkspace protocol", async () => {
   const raw = JSON.parse(await fs.readFile(path.resolve("dashbear-plugin.json"), "utf8"));
