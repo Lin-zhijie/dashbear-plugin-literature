@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { tempDir } from "@dashbear/user-data";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { gzipSync } from "node:zlib";
@@ -49,7 +49,7 @@ function archive(files) {
   return gzipSync(Buffer.concat(chunks), { level: 9 });
 }
 
-const stage = mkdtempSync(path.join(tmpdir(), "literature-release-"));
+const stage = mkdtempSync(path.join(tempDir(), "literature-release-"));
 const put = (name, data) => {
   assert.ok(!path.isAbsolute(name) && !name.split(/[\\/]/).includes(".."), name);
   const file = path.join(stage, name);

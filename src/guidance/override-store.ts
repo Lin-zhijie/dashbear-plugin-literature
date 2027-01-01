@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { promises as fs } from "node:fs";
-import os from "node:os";
+import { guidancePath } from "@dashbear/user-data";
 import path from "node:path";
 import type { PluginGuidanceStatus } from "../types/plugin-contract.js";
 
@@ -48,9 +48,7 @@ export interface LiteratureGuidanceOverridePathOptions {
 }
 
 export function defaultLiteratureGuidanceOverridePath(): string {
-  const fromEnv = process.env.DASHBEAR_LITERATURE_GUIDANCE_OVERRIDES_PATH?.trim();
-  if (fromEnv) return path.resolve(fromEnv);
-  return path.join(os.homedir(), ".dashbear", "guidance-overrides", "literature.json");
+  return guidancePath("literature");
 }
 
 export function resolveLiteratureGuidanceOverridePath(

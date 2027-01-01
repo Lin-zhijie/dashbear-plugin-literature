@@ -37,6 +37,7 @@
     "sync:document-kit": "node scripts/sync-document-kit.mjs"
   },
   "dependencies": {
+    "@dashbear/user-data": "file:vendor/dashbear-user-data-0.1.0.tgz",
     "@modelcontextprotocol/node": "2.1.2",
     "@modelcontextprotocol/server": "2.4.0",
     "undici": "7.30.5",

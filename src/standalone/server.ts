@@ -13,6 +13,7 @@ import type {
   PluginTraceSink,
   WorkspaceScope,
 } from "../types/plugin-contract.js";
+import { serverConfig } from "../user-data.js";
 import { handleLiteratureBridgeAction } from "../bridge/actions.js";
 import { assertInside } from "../core/filesystem.js";
 import { checkLiteratureRuntime } from "../core/runtime-check.js";
@@ -207,7 +208,8 @@ export async function startLiteratureStandaloneServer(options: {
         if (pathname === "/api/bridge/invoke" && req.method === "POST") {
           const body = await readJsonBody(req);
           const action = typeof body.action === "string" ? body.action : "";
-          const result = await handleLiteratureBridgeAction(currentScope(), action, body.payload, "standalone");
+          const invoke = () => handleLiteratureBridgeAction(currentScope(), action, body.payload, "standalone");
+          const result = await (options.configPath ? serverConfig.run(config.configPath, invoke) : invoke());
           sendJson(res, 200, result);
           return;
         }

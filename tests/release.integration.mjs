@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -31,8 +31,11 @@ test("可复现的文献台发行包支持离线安装、双模、命令迁移�
     node(folder === "one" ? source : work, path.join(source, "scripts/pack-release.mjs"), path.join(work, folder));
     return path.join(work, folder, "dashbear-plugin-literature-" + version + ".tar.gz");
   };
+  env.DASHBEAR_HOME = path.join(work, "build-home");
   const archive = pack("one");
   assert.ok(readFileSync(archive).equals(readFileSync(pack("two"))), "重复打包字节应相同");
+  assert.deepEqual(readdirSync(path.join(env.DASHBEAR_HOME, "tmp")), []);
+  delete env.DASHBEAR_HOME;
   const files = run(work, "tar", "-tzf", archive).trim().split(/\r?\n/);
   assert.deepEqual(files, [...new Set(files)].sort());
   for (const name of files) {

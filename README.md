@@ -158,6 +158,12 @@ dashbear-literature library list --root . --round 2 --pending-downloads --json
 
 备份时保留整个 `literature/`，采用外部引用的 PDF 还需单独备份原件。在线检索和下载会访问对应的数据源。使用外部 AI 时，请根据客户端和模型服务的设置检查哪些材料会被发送。
 
+### 本机配置与登录资料
+
+默认用户目录为 `~/.dashbear`，可用 `DASHBEAR_HOME` 指定。文献台把工作目录清单、日志、外部 PDF 引用映射和浏览器登录资料存入其中的 `plugin-data/literature/`，指导规则保存在 `guidance-overrides/literature.json`。备份外部引用时请一并保留 `references/`。浏览器目录可能包含登录凭据，请勿共享。
+
+升级时请先关闭旧版下载浏览器。首次使用默认目录时，文献台从 `%LOCALAPPDATA%/DashBearLiterature`（无此环境变量时为 `~/.local/share/DashBearLiterature`）和旧临时目录中的持久浏览器复制资料。旧文件保留，新目录已有的同名文件或整套资料优先。若两套浏览器都存在，命令行继续使用 `browser-profile/`，原下载服务使用 `browser-profile-service/`。遇到占用或链接会停止迁移，解除后可重试。改用其他用户根目录、`--config` 或 `DASHBEAR_LITERATURE_CONFIG` 时不会自动导入默认资料。
+
 ## 更多资料
 
 - [命令行指南](docs/CLI.md) · [故障排查与开发](docs/CLI.md#故障排查与开发)

@@ -3,7 +3,7 @@ import { httpCategory, type ErrorCategory } from "../domain/literature-gap.js";
 import { execFile } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { promises as fs } from "node:fs";
-import os from "node:os";
+import { literatureTempDir, serviceProfileRoot } from "../user-data.js";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
@@ -1114,12 +1114,11 @@ export async function downloadLiteraturePdf(
     let workerPath = runtime.workerPath ?? defaultWorkerPath;
     let packedDir:string|undefined;
     const pythonExecutable = runtime.pythonExecutable ?? "python";
-    const baseProfileRoot = runtime.profileRoot
-      ?? path.join(os.tmpdir(), "dashbear-plugin-literature-browser-profile");
     const useEphemeral = command.ephemeralProfile ?? false;
+    const tmp = literatureTempDir();
     const profileDir = useEphemeral
-      ? path.join(baseProfileRoot, `ephemeral-${randomUUID()}`)
-      : path.join(baseProfileRoot, "persistent");
+      ? path.join(tmp, `ephemeral-${randomUUID()}`)
+      : path.join(runtime.profileRoot ?? serviceProfileRoot(), "persistent");
 
     let cleanedLinks: RemovedLink[] = [];
     const cleanupDir = async (dir: string): Promise<void> => {
@@ -1128,7 +1127,7 @@ export async function downloadLiteraturePdf(
 
     try {
       if(!workerPath&&typeof PACKED_WORKER!=="undefined"){
-        packedDir=await fs.mkdtemp(path.join(os.tmpdir(),"dashlit-worker-"));
+        packedDir=await fs.mkdtemp(path.join(tmp,"dashlit-worker-"));
         workerPath=path.join(packedDir,"download.py");
         await fs.writeFile(workerPath,PACKED_WORKER,{flag:"wx"});
       }
@@ -1147,6 +1146,7 @@ export async function downloadLiteraturePdf(
         pythonExecutable,
         workerArgs,
         {
+          env: { ...process.env, TMP: tmp, TEMP: tmp, TMPDIR: tmp },
           timeout: (timeoutSeconds + 30) * 1000,
           maxBuffer: 4 * 1024 * 1024,
           windowsHide: true,

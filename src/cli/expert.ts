@@ -69,7 +69,7 @@ export async function bindArguments(flags: Flags) {
   }
   // No shared browser profile, reference map, active library or diagnostic log.
   const privateRoot = direct ? session : work;
-  for (const name of ["browser-profile", "references", "logs/cli.ndjson"])
+  for (const name of ["browser-profile", "tmp", "references", "logs/cli.ndjson"])
     await within(privateRoot, ".literature", name);
   process.env.DASHBEAR_LITERATURE_CONFIG = path.join(privateRoot, ".literature", "config.json");
 }

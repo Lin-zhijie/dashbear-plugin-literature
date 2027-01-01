@@ -1,5 +1,5 @@
 import { promises as fs } from "node:fs";
-import os from "node:os";
+import { explicitConfig, migrateLiteratureData } from "../user-data.js";
 import path from "node:path";
 
 export interface LiteratureConfigFile {
@@ -21,12 +21,11 @@ export interface ResolvedLiteratureConfig {
 }
 
 export function defaultLiteratureDataDir(): string {
-  const base = process.env.LOCALAPPDATA ?? path.join(os.homedir(), ".local", "share");
-  return path.join(base, "DashBearLiterature");
+  return migrateLiteratureData().dataDir;
 }
 
 export function defaultLiteratureConfigPath(): string {
-  return path.resolve(process.env.DASHBEAR_LITERATURE_CONFIG ?? path.join(defaultLiteratureDataDir(), "config.json"));
+  return path.resolve(explicitConfig() ?? path.join(defaultLiteratureDataDir(), "config.json"));
 }
 
 async function writeAtomic(target: string, content: string): Promise<void> {
