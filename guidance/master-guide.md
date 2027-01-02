@@ -1,6 +1,6 @@
 # 学术检索与证据判断指南
 
-为需要检索或核验论文的研究者说明如何选源、理解返回值和判断证据边界。嵌入模式只有 1 个引导 MCP 工具 `literature_get_guidance`，独立模式用 `dashbear-literature guide entry ID`。下面 9 项业务都走 `dashbear-literature` CLI。多轮调查的次序、收敛和交付见 `entryId=gent_lit_wf_survey`。
+为需要检索或核验论文的研究者说明如何选源、理解返回值和判断证据边界。用 `dashbear-literature guide entry ID` 读取专题。下面 9 项业务沿用 `cli.help` 的命令前缀。多轮调查的次序、收敛和交付见 `entryId=gent_lit_wf_survey`。
 
 ## 一、先明确要支撑的主张
 

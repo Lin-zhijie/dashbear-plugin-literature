@@ -59,7 +59,7 @@ test("CLI 真正执行日期检索，模拟 OpenAlex 回显请求与未压缩参
 });
 
 test("doctor 检出一级和二级命令缺失", () => {
-  const result = checkGuidance(catalog, ["dashbear-literature CLI\ndashbear-literature library triage k\ndashbear-literature library future --json\ndashbear-literature unknown"]);
+  const result = checkGuidance(catalog, ["dashbear-literature CLI\ndashbear-literature library triage k\ndashbear plugin literature library future --json\ndashbear-literature unknown"]);
   assert.deepEqual(result.missing, ["library future","unknown"]);
   assert.match(result.message,/当前 CLI 二进制落后于引导文档，需重建\/更新 CLI/);
 });

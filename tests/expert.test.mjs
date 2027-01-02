@@ -44,11 +44,11 @@ test("专家资料、预览和工具使用相同的领域指导", async t => {
   const guide = tools({ workspaceRoot: root }).literature_get_guidance;
   const boot = (await guide({ category: "bootstrap" })).structuredContent;
   assert.equal(boot.philosophy, snapshot.philosophy);
-  assert.match(boot.cli.help, /DASHBEAR_EXPERT_CLI" --help --json$/);
+  assert.equal(boot.cli.help, "dashbear plugin literature --help --json");
   assert.ok(boot.cli.commands.includes("library triage"));
   assert.ok(!boot.cli.commands.includes("doctor") && !boot.cli.commands.includes("library locate"));
   assert.equal(boot.cli.doctor, undefined);
-  const env = { DASHBEAR_EXPERT_CLI: fileURLToPath(new URL("../src/cli/main.ts", import.meta.url)) };
+  const env = { DASHBEAR_CLI_PREFIX: "dashbear plugin literature", DASHBEAR_EXPERT_CLI: fileURLToPath(new URL("../src/cli/main.ts", import.meta.url)) };
   assert.deepEqual(JSON.parse(cli(root, ["guide", "bootstrap"], env).text).cli, boot.cli);
   assert.deepEqual(JSON.parse(cli(root, ["--help"], env).text).catalog.commands.map(c => c.command), boot.cli.commands);
   assert.deepEqual(boot.instructions, snapshot.instructions);

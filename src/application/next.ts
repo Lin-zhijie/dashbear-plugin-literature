@@ -1,3 +1,4 @@
+import { cliPrefix } from "../cli/prefix.js";
 import type { ErrorCategory } from "../domain/literature-gap.js";
 import type { LiteratureCorpusEntry as Paper } from "../domain/literature-corpus.js";
 import { attention } from "../core/attention.js";
@@ -17,7 +18,7 @@ export function readingNext(entries: readonly Paper[], root: string, scope: stri
   type Field = keyof typeof filters;
   const next: Partial<Record<Field, { count: number; keys: string[]; command: string }>> = {};
   const fields = Object.keys(filters) as Field[];
-  const prefix = ["dashbear-literature library list --root", quote(root), ...scope].join(" ");
+  const prefix = [cliPrefix, "library list --root", quote(root), ...scope].join(" ");
   for (const paper of entries) {
     const a = attention(paper);
     for (const field of fields) {

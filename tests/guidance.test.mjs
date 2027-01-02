@@ -50,10 +50,14 @@ test("includes literature_workflow Playbooks alongside all 7 legacy academic_sea
 
   for (const mode of ["embedded", "standalone"]) {
     const guide = await queryLiteratureGuidance({ category: "bootstrap" }, mode, { overridePath });
-    assert.match(guide.instructions.join("\n"), /link\.href.*paper.*material.*report-ai\.md.*report-human\.md.*briefing/);
-    assert.ok(["missing","node","native"].includes(guide.cli.kind));
+    if (mode === "embedded") assert.match(guide.instructions.join("\n"), /link\.href.*paper.*material.*report-ai\.md.*report-human\.md.*briefing/);
+    if (mode === "embedded") {
+      assert.equal(guide.cli.kind, "host");
+      assert.equal(guide.cli.path, undefined);
+      assert.equal(guide.cli.help, "dashbear plugin literature --help --json");
+    } else assert.ok(["missing","node","native"].includes(guide.cli.kind));
     if (guide.cli.kind !== "missing") {
-      assert.ok(path.isAbsolute(guide.cli.path));
+      if (mode === "standalone") assert.ok(path.isAbsolute(guide.cli.path));
       assert.match(guide.cli.help, / --help --json$/);
       assert.doesNotMatch(guide.cli.help, /library triage/);
       assert.match(guide.cli.hint, /首次使用.*版本变化.*schema.*PATH/);
@@ -63,7 +67,8 @@ test("includes literature_workflow Playbooks alongside all 7 legacy academic_sea
     // Wave 2 的入口预算以 Wave 1 实测值为界，不将新增命令手册放回总纲。
     assert.ok(guide.philosophy.length <= (mode === "embedded" ? 782 : 762));
     assert.ok(JSON.stringify(guide.entryIndex).length <= 1832);
-    if (mode === "embedded") assert.match(guide.philosophy, /MCP 工具 literature_get_guidance/);
+    if (mode === "embedded") assert.match(guide.cli.hint, /dashbear tool literature_get_guidance -.*标准输入/);
+    else assert.doesNotMatch(JSON.stringify(guide), /literature_get_guidance|research_get_topic|dashbear tool/);
     assert.ok(JSON.stringify(guide.entryIndex).length <= 3000);
     for (const row of guide.entryIndex)
       assert.deepEqual(Object.keys(row).sort(), ["id", "summary", "title", "triggers"]);
@@ -95,7 +100,7 @@ test("includes literature_workflow Playbooks alongside all 7 legacy academic_sea
   assert.match(deepRead.content, /corePending/);
   for (const entry of snapshot.entries)
     assert.doesNotMatch(entry.content, /读论文 =|literature_(?:search|corpus|citations|normalize|audit|download|verify_pdf|resolve|export)\b/);
-  assert.match(snapshot.entries.find(e => e.id === "gent_lit_master_guide").content, /1 个引导 MCP.*literature_get_guidance.*9 项业务/);
+  assert.match(snapshot.entries.find(e => e.id === "gent_lit_master_guide").content, /dashbear plugin literature guide entry ID.*9 项业务/);
 
   const wfQuery = await queryLiteratureGuidance({ category: "literature_workflow" }, "embedded", { overridePath });
   assert.deepEqual(wfQuery.entries?.map(e => e.id), WORKFLOW_ENTRY_IDS);
@@ -239,13 +244,13 @@ test("supports custom entries and bridge actions shared between embedded and sta
   assert.deepEqual(cliOut.entries.map(e => e.id), WORKFLOW_ENTRY_IDS);
 
   const boot = await queryLiteratureGuidance({ category: "bootstrap" }, "embedded", { overridePath });
-  assert.ok(boot.instructions.some(i => i.includes("useSystemProxy=false") && i.includes("dashbear-literature add")));
+  assert.ok(boot.instructions.some(i => i.includes("useSystemProxy=false") && i.includes("dashbear plugin literature add")));
   const snap = await buildLiteratureGuidanceSnapshot("embedded", { overridePath });
   const surveyDoc = snap.entries.find(e => e.id === "gent_lit_wf_survey")?.content ?? "";
   assert.match(surveyDoc, /gent_lit_platform_observations/);
   assert.match(surveyDoc, /--metadata-only/);
   const corpusDoc = snap.entries.find(e => e.id === "gent_lit_corpus_practice")?.content ?? "";
-  assert.match(corpusDoc, /dashbear-literature add --root W --doi/);
+  assert.match(corpusDoc, /dashbear plugin literature add --root W --doi/);
   const obsDoc = snap.entries.find(e => e.id === "gent_lit_platform_observations")?.content ?? "";
   assert.match(obsDoc, /stampPDF\/getPDF\.jsp/);
 });

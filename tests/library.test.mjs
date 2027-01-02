@@ -230,9 +230,9 @@ test("embedded bootstrap is the sole MCP, standalone HTTP bridge honors scope", 
   assert.deepEqual(plugin.manifest.layer1.tools, registered);
   const response = (await guide({ category: "bootstrap" })).structuredContent;
   const bootstrap = response.philosophy;
-  assert.ok(["native", "node", "missing"].includes(response.cli.kind));
-  assert.match(bootstrap, /dashbear-literature add/);
-  assert.match(bootstrap, /MCP 工具 literature_get_guidance/);
+  assert.equal(response.cli.kind, "host");
+  assert.match(bootstrap, /dashbear plugin literature add/);
+  assert.match(response.cli.hint, /dashbear tool literature_get_guidance -/);
   assert.match(bootstrap, /library list --root W --pending-downloads/);
   const root = await fixture();
   const server = await startLiteratureStandaloneServer({

@@ -1,3 +1,4 @@
+import { cliPrefix } from "../cli/prefix.js";
 const commands: Record<string, string> = {
   corpus: "library list",
   verify_pdf: "verify",
@@ -6,39 +7,39 @@ export function cliText(text: string) {
   return text
     .replace(
       /literature_get_guidance\(category="bootstrap"\)/g,
-      "dashbear-literature guide bootstrap --json",
+      cliPrefix + " guide bootstrap --json",
     )
     .replace(
       /literature_get_guidance\(category="([^"]+)"\)/g,
-      "dashbear-literature guide $1",
+      cliPrefix + " guide $1",
     )
     .replace(
       /literature_corpus\([^)]*\)/g,
-      "dashbear-literature library list --root <工作目录>",
+      cliPrefix + " library list --root <工作目录>",
     )
     .replace(
       /literature_get_guidance\(entryId="([^"]+)"\)/g,
-      "dashbear-literature guide entry $1",
+      cliPrefix + " guide entry $1",
     )
     .replace(
       /literature_audit\((dedupe|validate)\)/g,
-      "dashbear-literature audit $1",
+      cliPrefix + " audit $1",
     )
     .replace(
       /literature_citations\([^)]*\)/g,
-      "dashbear-literature citations --input seeds.json --direction both",
+      cliPrefix + " citations --input seeds.json --direction both",
     )
     .replace(
       /literature_resolve\(doi=\.\.\.\)/g,
-      "dashbear-literature resolve --doi DOI",
+      cliPrefix + " resolve --doi DOI",
     )
     .replace(
       /literature_normalize\(source="generic"\)/g,
-      "dashbear-literature normalize --input items.json",
+      cliPrefix + " normalize --input items.json",
     )
     .replace(
       /literature_(corpus|verify_pdf|search|citations|resolve|normalize|audit|download|export)\b/g,
-      (_, id: string) => "dashbear-literature " + (commands[id] ?? id),
+      (_, id: string) => cliPrefix + " " + (commands[id] ?? id),
     );
 }
 export function guideForCli<T>(value: T): T {

@@ -10,11 +10,12 @@
   ```text
   research_get_guidance(category="bootstrap", topicId="top_508830cf-161e-4b0a-a2e6-57bd7d828cbc")
   ```
+  只用终端也能完成这一步。使用 `dashbear tool research_get_guidance -`，把上面的参数作为一个 JSON 对象传入标准输入。已通过 MCP 调用时无需重复执行。
   该调用会返回：DashBear 行动总纲、15 个主干 MCP 工具与 `dashbear` CLI 速查地图、当前已挂载插件清单（`plugins`，含各插件独立启动入口）、全部按需经验目录（`entryIndex`）以及必须遵守的行为红线（`instructions`）。
 
 ### 能力发现与边界
-- **MCP 与 CLI 分工**：高频协作走当前连接的 DashBear MCP 工具；低频管理（登记课题、更新/收藏/核对 Run、核对外部 Patch、整课题交接、只读 Git 时间线）走本机 `dashbear` CLI（运行 `dashbear --help --json` 查目录，`dashbear schema <命令> --json` 查参数，`dashbear doctor --json` 核对内核连接；CLI 经本机内核 `/cli` 通信，依赖 `DASHBEAR_KERNEL_TOKEN` 与可选 `DASHBEAR_KERNEL_URL`）。
-- **专业插件领域**：执行文献调研、新闻采编或科研绘图等专业操作前，先调用对应插件的 `<plugin>_get_guidance(category="bootstrap")`（可在主干 bootstrap 的 `plugins` 字段或当前 MCP 工具清单中查看）。
+- **统一命令入口**。用 `dashbear list --json` 查当前授权的工具和命令，`dashbear schema <工具名> --json` 查参数，`dashbear tool <工具名> -` 从标准输入接收 JSON。业务命令沿用 `dashbear <命令组> <动作>`。外部终端使用本机内核的 `DASHBEAR_KERNEL_TOKEN` 和可选的 `DASHBEAR_KERNEL_URL`，用 `dashbear doctor --json` 核对连接。
+- **专业插件**。先查看 `dashbear list` 或当前连接的 MCP 工具清单，首次专业操作前调用对应插件的 `<plugin>_get_guidance(category="bootstrap")`。有业务命令时用 `dashbear plugin <id> --help` 查用法。
 - **复用原则**：上下文中已有同版本有效指导时直接复用；仅当切换课题、版本变化或上下文压缩丢失关键规则时补读。
 
 <!-- DASHBEAR:AGENTS:END -->

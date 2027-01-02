@@ -5,7 +5,7 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { pairedCli, executable } from "../src/cli/entry.ts";
+import { hostCli, pairedCli, executable } from "../src/cli/entry.ts";
 import { defaultCli } from "../src/cli/doctor.ts";
 import { queryLiteratureGuidance } from "../src/guidance/literature-guidance.ts";
 import { literatureGuidanceOutputSchema, literatureOperations } from "../src/mcp/literature-tools.ts";
@@ -33,12 +33,12 @@ test("入口缺失、含空格和单引号、脚本回退与 PATH 相对目录�
   assert.equal(pairedCli(dir).kind, "node");
 });
 
-test("双模 bootstrap 经过 MCP 输出校验后保留配套路径，非入口不扩展", async t => {
+test("双模 bootstrap 经过 MCP 输出校验后保留各自入口，非入口不扩展", async t => {
   const overridePath = path.join(await fixture(t), "overrides.json");
   for (const mode of ["embedded", "standalone"]) {
     const guide = await queryLiteratureGuidance({category:"bootstrap"}, mode, {overridePath});
     const parsed = literatureGuidanceOutputSchema.parse({...guide,traceId:"test"});
-    assert.deepEqual(parsed.cli, pairedCli());
+    assert.deepEqual(parsed.cli, mode === "embedded" ? hostCli(false) : pairedCli());
     assert.deepEqual(parsed.cli.commands, catalogFor(literatureOperations({})).commands.map(c => c.command));
     assert.ok(parsed.cli.commands.includes("doctor"));
     assert.ok(parsed.cli.commands.includes("library locate"));

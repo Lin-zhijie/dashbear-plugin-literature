@@ -1,3 +1,4 @@
+import { cliPrefix } from "./prefix.js";
 import { z } from "zod";
 import type { literatureOperations } from "../mcp/literature-tools.js";
 
@@ -408,12 +409,12 @@ export function catalogFor(ops: ReturnType<typeof literatureOperations>, expert 
         flags,
         ...(command === "library triage" && { contract: triageContract(expert && !direct) }),
         examples: [
-          ["dashbear-literature", command, usage, "--json"]
+          [cliPrefix, command, usage, "--json"]
             .filter(Boolean)
             .join(" "),
           ...(!expert && command === "library triage" ? [
-            "dashbear-literature library triage --key A --key B --root . --depth core --run run-1 --json",
-            "dashbear-literature library triage --library ./literature --from decisions.json --json",
+            cliPrefix + " library triage --key A --key B --root . --depth core --run run-1 --json",
+            cliPrefix + " library triage --library ./literature --from decisions.json --json",
           ] : []),
         ],
       };
@@ -476,7 +477,7 @@ export function checkGuidance(catalog: ReturnType<typeof catalogFor>, texts: str
   const known = new Set(catalog.commands.map(c => c.command));
   const mentioned = new Set<string>();
   for (const text of texts) {
-    for (const m of text.matchAll(/\bdashbear-literature[ \t]+([a-z][\w-]*)(?:[ \t]+([a-z][\w-]*))?/g)) {
+    for (const m of text.matchAll(/\b(?:dashbear-literature|dashbear plugin literature)[ \t]+([a-z][\w-]*)(?:[ \t]+([a-z][\w-]*))?/g)) {
       mentioned.add(commandName(m[2] ? [m[1]!, m[2]] : [m[1]!]));
     }
   }
@@ -500,7 +501,7 @@ export function helpFor(
   );
   if (!matches.length) throw new Error("未知命令 " + prefix);
   return [
-    "dashbear-literature · 文献",
+    cliPrefix + " · 文献",
     ...matches.map(
       (c) =>
         "  " +
@@ -515,7 +516,7 @@ export function helpFor(
             (f) => "  " + f.name + (f.required ? " * " : "   ") + f.description,
           ),
           ...matches[0]!.examples,
-          ...(matches[0]!.contract ? ["结构见 dashbear-literature schema library triage。--root 与 --library 不能同时使用。"] : []),
+          ...(matches[0]!.contract ? [`结构见 ${cliPrefix} schema library triage。--root 与 --library 不能同时使用。`] : []),
         ]
       : []),
     "使用 子命令 --help 查看参数。--root 指向工作目录，--library 指向 literature。",

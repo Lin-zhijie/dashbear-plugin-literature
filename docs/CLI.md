@@ -12,7 +12,7 @@ dashbear-literature library list --root .
 dashbear-literature library list --help
 ```
 
-想让本机 AI 了解文献库约定，可以让它运行 `dashbear-literature guide bootstrap --json`。在 DashBear 内也可以通过 `literature_get_guidance` 读取指引。检索、收录和查库使用本机命令，独立版无需配置 MCP。
+独立运行时，用 `dashbear-literature guide bootstrap --json` 读取文献库约定。挂载后，外部 AI 可[通过主命令读取指导](../README.md#让-ai-接手)，无需设置 MCP 客户端。下文业务示例中的 `dashbear-literature` 可换成 `dashbear plugin literature`，先用 `--help --json` 确认当前身份可用的命令。
 
 ## 查询待下载论文
 

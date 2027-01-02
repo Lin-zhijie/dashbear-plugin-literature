@@ -1,4 +1,5 @@
-import { pairedCli, sessionCli } from "../cli/entry.js";
+import { cliPrefix, hostCommands, hostPrefix } from "../cli/prefix.js";
+import { hostCli, pairedCli, sessionCli } from "../cli/entry.js";
 import { randomUUID } from "node:crypto";
 import { existsSync, promises as fs } from "node:fs";
 import path from "node:path";
@@ -213,12 +214,12 @@ export function resolveGuidanceDir(): string {
 }
 
 export function buildLiteratureBootstrapPhilosophy(mode: PluginMode, expert = false): string {
-  return [
+  const text = [
     "# DashBear 文献",
     expert
       ? "可直接读写本课题 literature/（未关联 Run 也可工作），--root W 可省略。沿用 cli.help 配套入口防 PATH 漂移。"
       : mode === "embedded"
-      ? "嵌入模式仅 1 个引导 MCP 工具 literature_get_guidance，业务统一走 dashbear-literature CLI。过程归 Run，长期库归 literature/。"
+      ? "用 literature_get_guidance 读指导。业务用 dashbear-literature 命令。过程归 Run，长期库归 literature/。"
       : "独立模式用 dashbear-literature guide entry ID 读专题，业务走 dashbear-literature CLI。",
     "命令分 5 组（详见 cli.commands 与 schema <命令> --json）：9 项核心（search/citations/resolve/normalize/audit/download/verify/export/corpus）、收录（dashbear-literature add/import）、库管理（library list/find/show/prepare/attach/triage/annotate/sync/check" +
       (expert ? "" : "/locate") +
@@ -229,6 +230,7 @@ export function buildLiteratureBootstrapPhilosophy(mode: PluginMode, expert = fa
     "按 entryId 选读：调研 gent_lit_wf_survey，精读 gent_lit_wf_deep_read（fcat_literature_workflow），选源与命令表 gent_lit_master_guide，入库 gent_lit_corpus_practice。缺正文查 library list --root W --pending-downloads，扫摘要不算调研。" +
       (expert ? "" : "W 为工作区根。"),
   ].join("\n\n");
+  return mode === "embedded" ? hostCommands(text) : text;
 }
 
 export const LITERATURE_GUIDANCE_INSTRUCTIONS: readonly string[] = [
@@ -236,8 +238,9 @@ export const LITERATURE_GUIDANCE_INSTRUCTIONS: readonly string[] = [
   "严禁绕过付费墙或验证码，严禁覆盖已有 paper.pdf；report-human.md 对 AI 严格只读。",
   "本机默认 useSystemProxy=false 直连校园网/机构 IP 属于合法机构订阅访问：凡 core 或重点候选论文（含 IEEE、Springer、中文核心等），必须先实际调用 dashbear-literature add 在线尝试拉取并留下下载回执，严禁未经实测凭「非 OA / 付费墙」先验跳过或用 --metadata-only 交差；已有缺正文书目亦可直接重跑 dashbear-literature add --root W --doi <DOI> 在线补下。",
   "不得凭文件存在或摘要隐式判定阅读深度：必须通过 library triage 显式记录分诊，且严禁用摘要冒充全文精读。",
-  "在嵌入模式用 research_get_topic(topicId, link={type:\"plugin\", pluginId:\"literature\", kind, key, path?, page?}) 生成链接，原样引用 link.href。论文原文用 paper 和论文键，仅本地 PDF 可带页码。AI 精读和人工笔记用 material 和论文键，附实际 report-ai.md 或 report-human.md 的课题相对路径。领域简报用 briefing 和简报 slug。核对键与路径指向同一份材料。",
 ];
+const topicLinkInstruction =
+  "用 research_get_topic(topicId, link={type:\"plugin\", pluginId:\"literature\", kind, key, path?, page?}) 生成链接，原样引用 link.href。论文原文用 paper 和论文键，仅本地 PDF 可带页码。AI 精读和人工笔记用 material 和论文键，附实际 report-ai.md 或 report-human.md 的课题相对路径。领域简报用 briefing 和简报 slug。核对键与路径指向同一份材料。";
 
 export interface LiteratureGuidanceQuery {
   category?: string;
@@ -389,14 +392,15 @@ export class LiteratureGuidanceProvider {
     return raw;
   }
 
-  private async loadMergedEntries(): Promise<{
+  private async loadMergedEntries(mode: PluginMode): Promise<{
     entries: PluginGuidanceEntryFull[];
     store: LiteratureGuidanceOverrideStoreData;
   }> {
     const store = await readLiteratureGuidanceOverrides(this.effectiveOverridePath());
     const builtinEntries = await Promise.all(
       LITERATURE_GUIDANCE_ENTRIES.map(async (meta): Promise<PluginGuidanceEntryFull> => {
-        const seedContent = await this.readBuiltinSeedContent(meta);
+        const builtin = await this.readBuiltinSeedContent(meta);
+        const seedContent = mode === "embedded" ? hostCommands(builtin) : builtin;
         const override = store.overrides[meta.id];
         if (!override) {
           return {
@@ -453,17 +457,21 @@ export class LiteratureGuidanceProvider {
     };
   }
 
-  private get instructions() {
+  private instructions(mode: PluginMode) {
+    const rules = mode === "embedded" ? [...LITERATURE_GUIDANCE_INSTRUCTIONS.map(hostCommands), topicLinkInstruction] : LITERATURE_GUIDANCE_INSTRUCTIONS;
     return this.expert
       ? [
-          ...LITERATURE_GUIDANCE_INSTRUCTIONS,
+          ...rules,
           "本会话默认作用域为本课题 literature/（--root 可省略）。临时输入输出放在会话私有目录，文献库与关联 Run 文件可用绝对路径。专家模式下 doctor 与 library locate 已禁用，正文缺失或变更时请用 library attach 核验合法取得的文件。",
         ]
-      : LITERATURE_GUIDANCE_INSTRUCTIONS;
+      : rules;
   }
 
   async query(input: LiteratureGuidanceQuery, runtimeMode: PluginMode): Promise<LiteratureGuidanceResult> {
-    const { entries, store } = await this.loadMergedEntries();
+    // 转发 CLI 仅切换指导文案，文献操作仍由原有工作区和专家规则校验。
+    const mode = cliPrefix === hostPrefix ? "embedded" : runtimeMode;
+    const { entries, store } = await this.loadMergedEntries(mode);
+    const instructions = this.instructions(mode);
     const activeEntries = entries.filter(isActiveEntry);
     const entryIndex = activeEntries.map(stripToMeta);
     const categories = [...LITERATURE_GUIDANCE_CATEGORIES];
@@ -481,23 +489,23 @@ export class LiteratureGuidanceProvider {
         entry: stripBuiltinContentForAi(found),
         entryIndex,
         categories,
-        instructions: this.instructions,
+        instructions,
       };
     }
 
     const category = (input.category ?? "bootstrap").trim();
     if (category === "bootstrap") {
-      const builtinPhilosophy = buildLiteratureBootstrapPhilosophy(runtimeMode, this.expert);
+      const builtinPhilosophy = buildLiteratureBootstrapPhilosophy(mode, this.expert);
       const philosophy = store.customPhilosophy ?? builtinPhilosophy;
       return {
         mode: "bootstrap",
-        cli: this.expert && (runtimeMode === "embedded" || process.env.DASHBEAR_EXPERT_CLI)
-          ? sessionCli() : pairedCli(undefined, this.expert),
+        cli: mode === "embedded" ? hostCli(this.expert)
+          : this.expert && process.env.DASHBEAR_EXPERT_CLI ? sessionCli() : pairedCli(undefined, this.expert),
         plugin: "literature",
         philosophy,
         entryIndex,
         categories,
-        instructions: this.instructions,
+        instructions,
       };
     }
 
@@ -509,7 +517,7 @@ export class LiteratureGuidanceProvider {
         entryIndex,
         categories,
         entries: matched.map(stripBuiltinContentForAi),
-        instructions: this.instructions,
+        instructions,
       };
     }
 
@@ -526,7 +534,7 @@ export class LiteratureGuidanceProvider {
         entryIndex,
         categories,
         entries: matched.map(stripBuiltinContentForAi),
-        instructions: this.instructions,
+        instructions,
       };
     }
 
@@ -537,7 +545,7 @@ export class LiteratureGuidanceProvider {
   }
 
   async snapshot(runtimeMode: PluginMode = "embedded"): Promise<PluginGuidanceSnapshot> {
-    const { entries, store } = await this.loadMergedEntries();
+    const { entries, store } = await this.loadMergedEntries(runtimeMode);
     const builtinPhilosophy = buildLiteratureBootstrapPhilosophy(runtimeMode, this.expert);
     const hasCustomPhilosophy = typeof store.customPhilosophy === "string" && store.customPhilosophy.trim().length > 0;
     return {
@@ -549,7 +557,7 @@ export class LiteratureGuidanceProvider {
       builtinPhilosophy,
       ...(hasCustomPhilosophy ? { customPhilosophy: store.customPhilosophy! } : {}),
       philosophyOverridden: hasCustomPhilosophy,
-      instructions: this.instructions,
+      instructions: this.instructions(runtimeMode),
       categories: [...LITERATURE_GUIDANCE_CATEGORIES],
       entries,
     };

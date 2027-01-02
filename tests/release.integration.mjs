@@ -111,7 +111,7 @@ test("可复现的文献台发行包支持离线安装、双模、命令迁移�
     ' const script = ui.match(/<script[^>]+src="([^"]+)"/)?.[1];',
     ' const asset = script ? await fetch(new URL(script,running.uiUrl)) : null;',
     ' const uiAsset = asset ? (await asset.text()).length > 0 : false;',
-    ' console.log(JSON.stringify({mcpTools,expertTools,name:expertRegistration[0],guides:bootstrap.entryIndex.length,expertMode:sessionGuide.mode,expertGuides:sessionGuide.entryIndex.length,expertInstructions:sessionGuide.instructions,entry:bootstrap.cli.path,cli:bootstrap.cli,expert:sessionGuide.cli,version:state.version,ui:uiResponse.ok&&ui.includes("id=\\"root\\""),uiScript:script,uiAsset}));',
+    ' console.log(JSON.stringify({mcpTools,expertTools,name:expertRegistration[0],guides:bootstrap.entryIndex.length,expertMode:sessionGuide.mode,expertGuides:sessionGuide.entryIndex.length,expertInstructions:sessionGuide.instructions,cli:bootstrap.cli,expert:sessionGuide.cli,version:state.version,ui:uiResponse.ok&&ui.includes("id=\\"root\\""),uiScript:script,uiAsset}));',
     '} finally { await running.close(); }',
   ].join("\n")));
   assert.deepEqual(result.mcpTools, ["literature_get_guidance"]);
@@ -122,9 +122,11 @@ test("可复现的文献台发行包支持离线安装、双模、命令迁移�
   assert.equal(result.expertMode, "bootstrap");
   assert.equal(result.expertGuides, 9);
   assert.ok(result.expertInstructions.some(line => line.includes("本课题")));
-  assert.equal(result.entry, path.join(dir, "dist/cli/main.js"));
+  assert.equal(result.cli.path, undefined);
+  const entry = path.resolve(dir, read(path.join(dir, "package.json")).bin["dashbear-literature"]);
+  assert.equal(entry, path.join(dir, "dist/cli/main.js"));
   assert.deepEqual(result.cli.commands, read(path.join(dir, "dist/cli/catalog.json")).commands.map(c => c.command));
-  assert.match(result.cli.help, /main\.js' --help --json$/);
+  assert.equal(result.cli.help, "dashbear plugin literature --help --json");
   assert.equal(result.version, version);
   assert.equal(result.ui, true);
   assert.match(result.uiScript ?? "", /^\.\/assets\/.+\.js$/);
@@ -134,9 +136,9 @@ test("可复现的文献台发行包支持离线安装、双模、命令迁移�
   const topic = path.join(work, "课题");
   mkdirSync(session);
   mkdirSync(topic);
-  const expert = (...args) => JSON.parse(execFileSync(process.execPath, [result.entry, ...args, "--json"], {
+  const expert = (...args) => JSON.parse(execFileSync(process.execPath, [entry, ...args, "--json"], {
     cwd: session, encoding: "utf8", windowsHide: true,
-    env: { ...env, DASHBEAR_EXPERT_PLUGIN: "literature", DASHBEAR_EXPERT_ROOT: session, DASHBEAR_EXPERT_CLI: result.entry,
+    env: { ...env, DASHBEAR_EXPERT_PLUGIN: "literature", DASHBEAR_EXPERT_ROOT: session, DASHBEAR_EXPERT_CLI: entry, DASHBEAR_CLI_PREFIX: "dashbear plugin literature",
       DASHBEAR_EXPERT_TOPIC_ROOT: topic, DASHBEAR_EXPERT_RESIDENT_ROOT: path.join(topic, "literature") },
   }));
   const boot = expert("guide", "bootstrap");

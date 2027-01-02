@@ -551,7 +551,7 @@ export async function ingest(
   const hints = [];
   if (summary.review) hints.push("用 library check --out gaps.json 核查失败原因和合法替代线索。");
   if (!opts.dryRun && results.some(r => "materialAdded" in r && r.materialAdded))
-    hints.push("新增正文请先用 library triage 明确分诊，按需选择 core、skim 或 excluded。用 dashbear-literature library triage --help 查看参数。");
+    hints.push("新增正文请先用 library triage 明确分诊，按需选择 core、skim 或 excluded。用 library triage --help 查看参数。");
   if (!opts.groups.length && !opts.folder && results.some(r => r.status !== "failed"))
     hints.push("用 --group 指定已有组，新建需 --create-group。已入库论文可用 group add 组名 --ungrouped。");
   return {

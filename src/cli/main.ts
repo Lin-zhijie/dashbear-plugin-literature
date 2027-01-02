@@ -2,6 +2,7 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import { assignedRoot, bindArguments, bindPayload, direct, expert, sessionReceipt } from "./expert.js";
+import { cliPrefix } from "./prefix.js";
 import { diagnoseCli } from "./doctor.js";
 import { randomUUID } from "node:crypto";
 import { deriveGap } from "../domain/literature-gap.js";
@@ -369,7 +370,7 @@ async function main(): Promise<Record<string, unknown>> {
           count: keys.length,
         })),
         ungrouped: scan.ungrouped.length,
-        ...(scan.ungrouped.length ? { next: `有 ${scan.ungrouped.length} 篇未归组，请用 dashbear-literature group add 组名 --ungrouped --root W 归位。` } : {}),
+        ...(scan.ungrouped.length ? { next: `有 ${scan.ungrouped.length} 篇未归组，请用 ${cliPrefix} group add 组名 --ungrouped --root W 归位。` } : {}),
         warnings: scan.warnings,
       };
     }

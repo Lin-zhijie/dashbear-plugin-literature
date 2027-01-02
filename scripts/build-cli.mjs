@@ -6,6 +6,7 @@ import assert from "node:assert/strict";
 const { catalog, help } = JSON.parse(
   execFileSync(process.execPath, ["dist/cli/main.js", "--help", "--json"], {
     encoding: "utf8",
+    env: { ...process.env, DASHBEAR_CLI_PREFIX: undefined },
   }),
 );
 const manifest = JSON.parse(await readFile("dashbear-plugin.json", "utf8"));

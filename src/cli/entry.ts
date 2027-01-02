@@ -4,13 +4,14 @@ import { isSea } from "node:sea";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
 import { quote } from "../application/next.js";
+import { hostPrefix } from "./prefix.js";
 import { commandNames } from "./catalog.js";
 
 declare const PACKED_GUIDES: Record<string, string> | undefined;
 
 export const executable = process.platform === "win32" ? "dashbear-literature.exe" : "dashbear-literature";
 export const cliAccessSchema = z.object({
-  kind: z.enum(["native", "node", "missing"]),
+  kind: z.enum(["host", "native", "node", "missing"]),
   shell: z.enum(["PowerShell", "sh"]),
   path: z.string().optional(),
   bootstrap: z.string().optional(),
@@ -33,7 +34,17 @@ function access(prefix: string, expert: boolean) {
     commands: commandNames(expert),
     bootstrap: prefix + " guide bootstrap --json",
     help: prefix + " --help --json",
-    hint: "首次使用或版本变化时用 cli.help 查看同版完整目录、选项和示例。按需查子命令 --help 或 schema（如 schema library triage）。示例中的 dashbear-literature 请换成 cli.help 中的配套前缀。PATH 同名程序即使版本号相同也可能缺少命令，勿混用。",
+    hint: prefix === hostPrefix
+      ? `用 dashbear tool literature_get_guidance - 读专题，标准输入传入 {"entryId":"<ID>"}。首次使用或版本变化时用 cli.help 核对命令目录与示例，按需查子命令 --help 或 ${hostPrefix} schema library triage --json。勿混用 PATH 中的同名独立程序。`
+      : "首次使用或版本变化时用 cli.help 查看同版完整目录、选项和示例。按需查子命令 --help 或 schema（如 schema library triage）。示例中的 dashbear-literature 请换成 cli.help 中的配套前缀。PATH 同名程序即使版本号相同也可能缺少命令，勿混用。",
+  };
+}
+
+export function hostCli(expert: boolean): z.infer<typeof cliAccessSchema> {
+  return {
+    kind: "host", shell: process.platform === "win32" ? "PowerShell" : "sh",
+    ...access(hostPrefix, expert),
+    ...(!expert && { doctor: hostPrefix + " doctor --json" }),
   };
 }
 

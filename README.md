@@ -18,7 +18,7 @@
 
 在 Windows 安装版中打开 **插件管理**，在「可安装插件」里点击「安装文献」。工作台会从[本仓库 Releases](https://github.com/Lin-zhijie/dashbear-plugin-literature/releases) 下载经校验的插件包，随插件配置 `dashbear-literature` 命令。安装主程序时无需选择插件，也无需再装一个桌面程序。已有的同名命令和手动挂载会保留。
 
-在新终端运行 `dashbear-literature --help`。如命令目录不在 PATH，请按插件页提示使用完整路径。后续由工作台检查和更新受管版本。已有预编译包也可以按[预编译版指南](docs/RELEASE.md)离线安装或独立运行。
+挂载后用 `dashbear plugin literature --help --json` 查看命令目录，用 `dashbear plugin literature schema library triage --json` 核对分诊参数。独立运行和旧脚本仍可用 `dashbear-literature`。后续由工作台检查和更新受管版本。已有预编译包也可以按[预编译版指南](docs/RELEASE.md)离线安装或独立运行。
 
 ### 从源码安装
 
@@ -128,7 +128,17 @@ PDF 可以直接放入 `literature/papers/` 或任意层级的子文件夹。点
 
 ## 让 AI 接手
 
-在 DashBear [接入 AI 客户端](https://github.com/Lin-zhijie/dashbear-research/blob/main/docs/管理台.md#ai-客户端接入)后，可以把下面的任务直接发到课题会话。独立使用时，能在本机运行命令的 AI 也可以通过 `dashbear-literature` 访问文献库。检索策略、工具和管理界面由文献插件提供，精读与简报生成由你使用的 AI 客户端完成。
+启用文献插件后，外部 AI 只需能通过 `dashbear` 连接本机内核，无需配置 MCP 客户端。工作台专家使用相同的命令，可用工具以各自的 `dashbear list --json` 为准。若列表包含 `literature_get_guidance`，可在 PowerShell 中读取启动指导。
+
+```powershell
+dashbear list --json
+dashbear schema literature_get_guidance --json
+'{"category":"bootstrap"}' | dashbear tool literature_get_guidance -
+```
+
+末尾的 `-` 表示从标准输入读取一个 JSON 对象。已连接 MCP 的客户端也可直接调用同名工具。
+
+独立运行时用 `dashbear-literature guide bootstrap --json` 读取指导。检索、收录和查库使用[文献命令](docs/CLI.md)，精读与简报由你使用的 AI 客户端完成。
 
 在 DashBear 内，文献专家从首次会话起就能直接使用本课题的 `literature/`。会话命令默认选择当前课题，无需传 `--root`。检索草稿可放在会话私有目录，关联 Run 后可在其中存放过程证据。
 
@@ -143,7 +153,7 @@ PDF 可以直接放入 `literature/papers/` 或任意层级的子文件夹。点
 AI 和页面读取同一份文献库。在**研究项目根目录**运行以下命令，可以查看第二轮待下载论文、上次检查状态和目标路径。去掉 `--round 2` 可查看所有轮次。
 
 ```sh
-dashbear-literature library list --root . --round 2 --pending-downloads --json
+dashbear plugin literature library list --root . --round 2 --pending-downloads --json
 ```
 
 ## 文件保存在哪里
